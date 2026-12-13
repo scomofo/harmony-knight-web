@@ -6,12 +6,59 @@ import {
   restoreProgressBackup,
 } from "@/lib/game/progress-backup";
 import { SAVE_KEY } from "@/lib/game/save-storage";
+import { MAX_NOTE_INTERVAL_DAYS, newSRItem } from "@/lib/game/sr";
 import { useGameStore } from "@/lib/game/store";
 import { GameProvider } from "./provider";
 
 function savedProgress() {
   return JSON.parse(localStorage.getItem(SAVE_KEY)!);
 }
+
+it("repairs legacy intervals and fills older saves' defaults before checking them", () => {
+  const item = {
+    ...newSRItem("note_60", "note-reading", 0),
+    nextReviewAt: "+010207-04-22T05:40:33.638Z",
+    intervalDays: 4650000,
+    lastReviewedAt: "2026-12-12T12:00:00.000Z",
+    repetitions: 18,
+  };
+  localStorage.setItem(
+    SAVE_KEY,
+    JSON.stringify({
+      state: {
+        gradeLevel: 3,
+        harmonyPoints: 91,
+        srItems: { note_60: item },
+        settings: { muted: true },
+      },
+      version: 0,
+    }),
+  );
+  render(<GameProvider>Hall</GameProvider>);
+  expect(screen.queryByRole("status")).toBeNull();
+  const state = useGameStore.getState();
+  expect(state.srItems.note_60?.intervalDays).toBe(MAX_NOTE_INTERVAL_DAYS);
+  expect(state.settings.focusMode).toBe(true);
+  expect(state.settings.muted).toBe(true);
+  expect(state.harmonyPoints).toBe(91);
+  expect(state.gradeLevel).toBe(3);
+});
+
+it("retains progress in memory when a quota error prevents saving", () => {
+  useGameStore.getState().resetProgress();
+  render(<GameProvider>Hall</GameProvider>);
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  act(() => useGameStore.getState().editCreation(2, { title: "In this tab" }));
+  fireEvent(document, new Event("visibilitychange"));
+  expect(screen.getByRole("status").textContent).toContain("could not save");
+  expect(useGameStore.getState().creationDrafts[2]?.title).toBe("In this tab");
+  write.mockRestore();
+  fireEvent(document, new Event("visibilitychange"));
+  expect(savedProgress().state.creationDrafts[2].title).toBe("In this tab");
+  expect(screen.queryByRole("status")).toBeNull();
+});
 
 it("reads other tabs' latest progress before a visibility refresh can save", () => {
   useGameStore.getState().resetProgress();
