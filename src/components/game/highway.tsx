@@ -148,7 +148,8 @@ export function NoteHighway({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!runningRef.current || completedRef.current || ignoreGameKey(e)) return;
+      if (!runningRef.current || completedRef.current || ignoreGameKey(e, { allowButtons: true }))
+        return;
       const map: Record<string, number> = {
         Digit1: 0,
         Digit2: 1,

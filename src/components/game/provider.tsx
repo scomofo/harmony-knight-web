@@ -1,38 +1,40 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { setMasterGain, unlockAudio } from "@/lib/game/audio";
+import { resumeAudio, setMasterGain } from "@/lib/game/audio";
 import { useGameStore } from "@/lib/game/store";
+import { SAVE_KEY, useSaveNotice } from "@/lib/game/save-storage";
 import { KnightCrest } from "./crest";
 
 export function GameProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
+  const notice = useSaveNotice();
 
   useEffect(() => {
     const persistApi = useGameStore.persist;
-    const finish = () => {
-      useGameStore.getState().hydrateDay();
+    const refresh = (startDay: boolean) => {
+      // Browser storage is synchronous. Read the latest snapshot before any action writes.
+      void persistApi.rehydrate();
+      if (startDay) useGameStore.getState().hydrateDay();
       const { settings } = useGameStore.getState();
-      if (settings.muted) setMasterGain(0);
-      else setMasterGain(settings.masterVolume);
+      setMasterGain(settings.muted ? 0 : settings.masterVolume);
       setReady(true);
     };
-    if (persistApi.hasHydrated()) {
-      finish();
-      return;
-    }
-    const unsub = persistApi.onFinishHydration(finish);
-    void persistApi.rehydrate();
-    return () => unsub();
-  }, []);
-
-  useEffect(() => {
+    refresh(true);
     const onVis = () => {
       if (document.visibilityState === "visible") {
-        useGameStore.getState().hydrateDay();
-        unlockAudio();
+        refresh(true);
+        resumeAudio();
       }
     };
+    const onStorage = (event: StorageEvent) => {
+      if ((event.key === SAVE_KEY || event.key === null) && document.visibilityState === "visible")
+        refresh(false);
+    };
+    window.addEventListener("storage", onStorage);
     document.addEventListener("visibilitychange", onVis);
-    return () => document.removeEventListener("visibilitychange", onVis);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, []);
 
   if (!ready) {
@@ -45,5 +47,14 @@ export function GameProvider({ children }: { children: ReactNode }) {
     );
   }
 
-  return children;
+  return (
+    <>
+      {notice && (
+        <p role="status" className="border-b p-3 text-sm">
+          {notice}
+        </p>
+      )}
+      {children}
+    </>
+  );
 }

@@ -33,7 +33,7 @@ export function CircleScreen() {
     return (
       <QuizScreen
         title={modulation ? "Keys & neighbours" : "Key signatures"}
-        topicId={modulation ? "modulation" : "keys"}
+        topicId={(ex) => (ex.type === "modulation" ? "modulation" : "keys")}
         make={make}
         seedKey={modulation ? "modulation" : "keys"}
         intro={

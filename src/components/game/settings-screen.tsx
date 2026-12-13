@@ -1,5 +1,7 @@
+import { useState } from "react";
 import { setMasterGain } from "@/lib/game/audio";
 import { useGameStore } from "@/lib/game/store";
+import { resumeProgressSaving } from "@/lib/game/save-storage";
 import { Button } from "@/components/ui/button";
 import { GameShell } from "./shell";
 import { ProgressBackupPanel } from "./progress-backup";
@@ -8,6 +10,7 @@ export function SettingsScreen() {
   const settings = useGameStore((s) => s.settings);
   const patch = useGameStore((s) => s.patchSettings);
   const reset = useGameStore((s) => s.resetProgress);
+  const [resetError, setResetError] = useState("");
   const grade = useGameStore((s) => s.gradeLevel);
 
   return (
@@ -71,11 +74,21 @@ export function SettingsScreen() {
         <Button
           variant="outline"
           onClick={() => {
-            if (confirm("Reset all local progress?")) reset();
+            if (!confirm("Reset all local progress?")) return;
+            try {
+              resumeProgressSaving();
+              reset();
+              setResetError("");
+            } catch {
+              setResetError(
+                "Browser storage could not be fully cleared. Check storage access and retry.",
+              );
+            }
           }}
         >
           Reset progress
         </Button>
+        {resetError && <p role="alert">{resetError}</p>}
       </div>
     </GameShell>
   );

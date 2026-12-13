@@ -123,11 +123,13 @@ export function reviewActivity(unitId: string, round: number): LessonActivity | 
   const original = activityForUnit(unitId);
   if (!original) return;
   const source = original.tasks[round % original.tasks.length]!;
-  // Early exact tasks name a key or interval spelling. Move octaves only so
-  // the named concept and its authored accidentals remain valid.
+  // Tasks that name a key or a pitch class may move to a new octave only.
   const earlyExact =
     source.kind === "voice" && source.rule === "exact" && Number(unitId.split("-")[0]) < 5;
-  const shift = earlyExact ? [12, -12, 24, 0][round % 4]! : [2, 5, -2, 7][round % 4]!;
+  const shift =
+    earlyExact || source.kind === "harmony-listening"
+      ? [12, -12, 24, 0][round % 4]!
+      : [2, 5, -2, 7][round % 4]!;
   const spelled = (midi: number) => {
     const choice =
       source.kind === "voice" ? source.choices.find((c) => c.midi + shift === midi) : undefined;
@@ -191,6 +193,16 @@ export function reviewActivity(unitId: string, round: number): LessonActivity | 
       };
     } else {
       const tonic = (source.tonic ?? (source.rule === "dorian" ? 62 : 60)) + shift;
+      const bass = move(source.bass);
+      let exactInstruction = `Rebuild these pitches in order: ${base.solution[0]!.map(spelled).join(" · ")}. Compare the spacing with the original.`;
+      if (source.transformation === "transpose") {
+        const distance = base.solution[0]![0]! - bass[0]!;
+        exactInstruction = `Transpose every reference note ${distance < 0 ? "down" : "up"} ${Math.abs(distance)} semitones. Keep the notes in order.`;
+      } else if (source.transformation === "invert") {
+        exactInstruction = `Invert the reference around ${noteName(bass[0]!)}. Reverse the direction of each interval and keep its size.`;
+      } else if (source.transformation === "retrograde") {
+        exactInstruction = "Play the reference in retrograde. Use the same pitches in reverse order.";
+      }
       const directions: Record<VoiceTask["rule"], string> = {
         consonant:
           "Choose consonances above the bass. Repair moving parallel fifths or octaves and avoid similar motion into a perfect interval.",
@@ -204,22 +216,19 @@ export function reviewActivity(unitId: string, round: number): LessonActivity | 
         chordTones: "Choose a melody note belonging to each chord shown below it.",
         line: `Begin and end on ${noteName(tonic)}. Use one unique highest note. Keep leaps within a fifth and recover each leap by step in the opposite direction.`,
         dorian: `Include ${noteName(tonic + 3)} and ${noteName(tonic + 9)}, and finish on ${noteName(tonic)} to show the Dorian colour.`,
-        exact:
-          unitId === "10-development"
-            ? `Invert the reference around ${noteName(tonic)}: turn each upward distance into the same downward distance.`
-            : Number(unitId.split("-")[0]) < 5
-              ? `Rebuild these pitches in order: ${base.solution[0]!.map(spelled).join(" · ")}. Compare the spacing with the original.`
-              : "Transpose the reference up a perfect fifth (seven semitones).",
+        exact: exactInstruction,
       };
       task = {
         ...base,
         kind: "voice",
         rule: source.rule,
-        bass: move(source.bass),
-        positions: source.positions,
+        bass,
+        positions: source.transformation ? bass.map((_, i) => `Note ${i + 1}`) : source.positions,
         chords: source.chords?.map(move),
         tonic,
-        title: `Fresh phrase: ${source.title}`,
+        title: source.transformation
+          ? "Transform the reference phrase"
+          : `Fresh phrase: ${source.title}`,
         instruction: directions[source.rule],
         hint: directions[source.rule],
         explanation: `This phrase satisfies the task. ${directions[source.rule]}`,

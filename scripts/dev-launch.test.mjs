@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
@@ -33,6 +34,11 @@ function fixture(t, preferred) {
   const root = mkdtempSync(join(tmpdir(), "launcher space "));
   mkdirSync(join(root, "scripts"));
   mkdirSync(join(root, "node_modules/.bin"), { recursive: true });
+  symlinkSync(
+    join(source, "../node_modules/cross-spawn"),
+    join(root, "node_modules/cross-spawn"),
+    "junction",
+  );
   for (const name of [
     "with-app-env.mjs",
     "dev-server.mjs",

@@ -8,12 +8,14 @@ import {
   playMidi,
   playMidiSequence,
   playProgression,
+  playRhythmPattern,
   playTimbre,
   stopTones,
   type Timbre,
 } from "@/lib/game/audio";
 import type { Exercise } from "@/lib/game/exercises";
 import { ignoreGameKey } from "@/lib/game/input";
+import { RHYTHM_BPM } from "@/lib/game/rhythm";
 import { sessionRng, todayKey } from "@/lib/game/study-session";
 import { gradeProgress, useGameStore } from "@/lib/game/store";
 import { Button } from "@/components/ui/button";
@@ -28,6 +30,11 @@ export function playExercise(ex: Exercise) {
   const mode =
     ex.playback ?? (ex.notes.length > 2 ? "chord" : ex.notes.length === 2 ? "sequence" : "single");
   if (mode === "silent") return;
+  if (mode === "rhythm") {
+    const beats = ex.metadata?.beats as number[] | undefined;
+    if (beats) playRhythmPattern(beats, RHYTHM_BPM);
+    return;
+  }
   if (mode === "progression") {
     const chords = ex.metadata?.chords as number[][] | undefined;
     if (chords) playProgression(chords, 0.8, 0.75);

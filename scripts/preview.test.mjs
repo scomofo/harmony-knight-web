@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { join, resolve } from "node:path";
 import {
-  looksLikePreviewProcess,
+  isCheckoutPreview,
   parseListenerInodes,
-  parsePgid,
+  processStart,
   parsePid,
   parsePreviewArgs,
   previewOwners,
@@ -34,13 +35,11 @@ test("parsePid reads a pidfile and rejects junk", () => {
   assert.equal(parsePid("1"), null);
 });
 
-test("parsePgid reads the pgrp field past a comm containing spaces", () => {
-  assert.equal(parsePgid("4321 (node) S 4300 4321 4321 0 -1 4194304 1234"), 4321);
-  assert.equal(parsePgid("4321 (npm run preview) S 4300 4200 4200 0 -1 0 0"), 4200);
-  assert.equal(parsePgid("4321 (weird ) name) S 4300 4200 4200 0"), 4200);
-  assert.equal(parsePgid("garbage"), null);
-  assert.equal(parsePgid(""), null);
-  assert.equal(parsePgid(undefined), null);
+test("processStart reads kernel field 22 past a comm containing spaces or parentheses", () => {
+  const rest = ["S", ...Array(18).fill("0"), "8137077", "0"].join(" ");
+  assert.equal(processStart(`4321 (weird ) name) ${rest}`), "8137077");
+  assert.equal(processStart("4321 (node) S 1"), null);
+  assert.equal(processStart(""), null);
 });
 
 // One /proc/net/tcp row; the socket inode is column 10.
@@ -83,79 +82,55 @@ test("parseListenerInodes reads the tcp6 dump the same way", () => {
   assert.deepEqual(parseListenerInodes(tcpRow(0, v6, "0A", 7777), 8081), ["7777"]);
 });
 
-// /proc/<pid>/cmdline is NUL-separated.
-const cmdline = (...argv) => argv.join("\u0000");
+const root = resolve("checkout with spaces");
+const other = resolve("another checkout");
+const node = "node";
+const vite = join(root, "node_modules/vite/bin/vite.js");
+const listener = { start: "100", cwd: root, argv: [node, vite, "preview"] };
+const wrapper = {
+  start: "110",
+  cwd: root,
+  argv: [node, join(root, "scripts/with-app-env.mjs"), node, vite, "preview"],
+};
 
-test("looksLikePreviewProcess matches the npm wrapper and its vite child", () => {
-  const npmRun = cmdline("node", "/usr/lib/node_modules/npm/bin/npm-cli.js", "run", "preview");
-  assert.equal(looksLikePreviewProcess(npmRun), true);
-  assert.equal(looksLikePreviewProcess(cmdline("npm", "run", "preview")), true);
-  assert.equal(
-    looksLikePreviewProcess(cmdline("node", "/ws/node_modules/.bin/vite", "preview")),
-    true,
+test("recognizes only this checkout's Vite preview and its exact managed wrapper", () => {
+  assert.ok(isCheckoutPreview(listener, root));
+  assert.ok(
+    isCheckoutPreview({ ...listener, argv: [node, "node_modules/.bin/vite", "preview"] }, root),
   );
-  // `ps -o command=` output is space-separated.
-  assert.equal(looksLikePreviewProcess("node /ws/node_modules/.bin/vite preview"), true);
+  assert.ok(isCheckoutPreview(wrapper, root));
+  for (const info of [
+    { ...listener, cwd: other },
+    { ...listener, argv: [node, join(other, "node_modules/vite/bin/vite.js"), "preview"] },
+    { ...listener, argv: [node, vite, "build", "--outDir", "preview"] },
+    { ...listener, argv: [node, "scripts/preview-thumbnail.mjs", "vite", "preview"] },
+    { ...listener, argv: ["sleep", "300"] },
+    { ...listener, start: null },
+    null,
+  ])
+    assert.equal(isCheckoutPreview(info, root), false);
 });
 
-test("looksLikePreviewProcess spares the sibling scripts and re-used pids", () => {
-  // The sandbox service runs this one in the same box (CapturePreviewThumbnail).
-  const thumbnail = cmdline(
-    "node",
-    "/opt/app-template/scripts/preview-thumbnail.mjs",
-    "http://127.0.0.1:8086/",
-    "/tmp/preview-thumbnail.png",
+test("excludes foreign listeners and a reused pid before shutdown", () => {
+  const processes = new Map([
+    [50, wrapper],
+    [51, listener],
+    [52, { ...listener, cwd: other }],
+  ]);
+  const processOf = (pid) => processes.get(pid);
+  const portPids = [51, 52, 53];
+  assert.deepEqual(
+    [...previewOwners({ portPids, saved: { pid: 50, start: "110" }, processOf, root })],
+    [
+      [51, "100"],
+      [50, "110"],
+    ],
   );
-  assert.equal(looksLikePreviewProcess(thumbnail), false);
-  assert.equal(looksLikePreviewProcess(cmdline("node", "scripts/preview.mjs", "stop")), false);
-  // This tooling's own npm wrappers, which carry no `.mjs` in their cmdline.
-  const npmCli = "/usr/lib/node_modules/npm/bin/npm-cli.js";
-  assert.equal(looksLikePreviewProcess(cmdline("node", npmCli, "run", "preview:stop")), false);
-  assert.equal(looksLikePreviewProcess(cmdline("node", npmCli, "run", "preview:restart")), false);
-  assert.equal(looksLikePreviewProcess(cmdline("npm", "run", "preview:stop")), false);
-  const viteBuild = cmdline("vite", "build", "--outDir", "preview-dist");
-  assert.equal(looksLikePreviewProcess(viteBuild), false);
-  assert.equal(looksLikePreviewProcess(cmdline("/usr/bin/preview-tool", "--x")), false);
-  assert.equal(looksLikePreviewProcess(cmdline("sleep", "300")), false);
-  assert.equal(looksLikePreviewProcess(cmdline("node", "server.mjs")), false);
-  assert.equal(looksLikePreviewProcess(""), false);
-});
-
-test("previewOwners trusts port owners and dedupes the pidfile pid", () => {
-  const owners = previewOwners({
-    portPids: [50, 51],
-    pidFilePid: 50,
-    cmdlineOf: () => assert.fail("a port owner needs no corroboration"),
-  });
-  assert.deepEqual(owners, [50, 51]);
-});
-
-test("previewOwners adds a pidfile pid whose command line is still the preview", () => {
-  const owners = previewOwners({
-    portPids: [51],
-    pidFilePid: 50,
-    cmdlineOf: (pid) => (pid === 50 ? cmdline("node", "npm-cli.js", "run", "preview") : ""),
-  });
-  assert.deepEqual(owners, [51, 50]);
-});
-
-test("previewOwners drops a stale pidfile pid re-used by another process", () => {
-  const owners = previewOwners({
-    portPids: [],
-    pidFilePid: 50,
-    cmdlineOf: () => cmdline("sleep", "300"),
-  });
-  assert.deepEqual(owners, []);
-});
-
-test("previewOwners drops a pidfile pid that no longer exists", () => {
-  const owners = previewOwners({ portPids: [], pidFilePid: 50, cmdlineOf: () => "" });
-  assert.deepEqual(owners, []);
-});
-
-test("previewOwners on a free port with no pidfile signals nothing", () => {
-  const owners = previewOwners({ portPids: [], pidFilePid: null, cmdlineOf: () => "" });
-  assert.deepEqual(owners, []);
+  assert.deepEqual(
+    [...previewOwners({ portPids, saved: { pid: 50, start: "old" }, processOf, root })],
+    [[51, "100"]],
+  );
+  assert.deepEqual([...previewOwners({ portPids: [], saved: null, processOf, root })], []);
 });
 
 test("stopOutcome fails when a pid survives or the port is still held", () => {

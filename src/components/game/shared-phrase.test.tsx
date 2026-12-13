@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { SharedPhrase } from "../shared-phrase";
+import { SettingsScreen } from "./settings-screen";
 import { useGameStore } from "@/lib/game/store";
 
 const audio = vi.hoisted(() => ({ stop: vi.fn(), play: vi.fn() }));
@@ -50,6 +51,29 @@ it("schedules the same four bars, narrows to bar two, and stops on collapse", ()
   const details = container.querySelector("details")!;
   fireEvent(details, new Event("toggle"));
   expect(screen.getByRole("button", { name: "Hear bar 2", hidden: true })).toBeTruthy();
+});
+it("clears saved phrase notes and steps when the learner confirms a progress reset", () => {
+  const view = render(<SharedPhrase />);
+  fireEvent.change(screen.getByLabelText("Phrase observation"), {
+    target: { value: "Keep the last beat quiet." },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Use", hidden: true }));
+  view.unmount();
+  localStorage.setItem("another-app", "keep");
+  const settings = render(<SettingsScreen />);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const reset = screen.getByRole("button", { name: "Reset progress" });
+  fireEvent.click(reset);
+  expect(localStorage.getItem("shared-phrase-v1:theory")).toContain("last beat quiet");
+  fireEvent.click(reset);
+  expect(confirm).toHaveBeenCalledTimes(2);
+  settings.unmount();
+  render(<SharedPhrase />);
+  expect((screen.getByLabelText("Phrase observation") as HTMLTextAreaElement).value).toBe("");
+  expect(
+    screen.getByRole("button", { name: "Hear", hidden: true }).getAttribute("aria-pressed"),
+  ).toBe("true");
+  expect(localStorage.getItem("another-app")).toBe("keep");
 });
 it("reports failed saving and respects mute", () => {
   useGameStore.setState({ settings: { ...useGameStore.getState().settings, muted: true } });

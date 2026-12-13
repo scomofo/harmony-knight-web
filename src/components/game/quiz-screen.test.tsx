@@ -1,8 +1,10 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { QuizScreen } from "./quiz-screen";
 import type { Exercise } from "@/lib/game/exercises";
 import { useGameStore } from "@/lib/game/store";
+import * as studySession from "@/lib/game/study-session";
+import { CircleScreen } from "./circle-screen";
 
 const EXERCISE: Exercise = {
   type: "interval-name",
@@ -33,4 +35,24 @@ it("marks a wrong pick with the correct answer", () => {
   fireEvent.click(screen.getByRole("button", { name: /Minor third/ }));
   expect(screen.getByText("It was Major third.")).toBeTruthy();
   expect(screen.getByText(/0\/1 · question/)).toBeTruthy();
+});
+
+it("credits each grade-7 Circle answer to the topic of that question", () => {
+  useGameStore.getState().resetProgress();
+  useGameStore.setState({ gradeLevel: 7 });
+  let draw = 0.75;
+  vi.spyOn(studySession, "sessionRng").mockReturnValue(() => draw);
+  render(<CircleScreen />);
+  fireEvent.click(screen.getByRole("button", { name: "Quiz keys & neighbours" }));
+  expect(screen.getByText(/Which major key/)).toBeTruthy();
+  const firstAnswer = () => screen.getByRole("button", { name: /^1/ });
+  fireEvent.click(firstAnswer());
+  expect(useGameStore.getState().mastery.keys?.attempts).toBe(1);
+  expect(useGameStore.getState().mastery.modulation).toBeUndefined();
+  draw = 0.25;
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  expect(screen.getByText(/Which key is a close neighbour/)).toBeTruthy();
+  fireEvent.click(firstAnswer());
+  expect(useGameStore.getState().mastery.keys?.attempts).toBe(1);
+  expect(useGameStore.getState().mastery.modulation?.attempts).toBe(1);
 });

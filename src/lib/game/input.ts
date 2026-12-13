@@ -1,12 +1,10 @@
 /** Preserve native keyboard activation, focused inputs, shortcuts and key repeat. */
-export function ignoreGameKey(event: KeyboardEvent): boolean {
+export function ignoreGameKey(event: KeyboardEvent, { allowButtons = false } = {}): boolean {
   if (event.repeat || event.altKey || event.ctrlKey || event.metaKey) return true;
-  return (
-    event.target instanceof Element &&
-    Boolean(
-      event.target.closest(
-        "input, textarea, select, button, a, [contenteditable='true'], [role='slider']",
-      ),
-    )
+  const target = event.target;
+  if (!(target instanceof Element)) return false;
+  return Boolean(
+    target.closest("input, textarea, select, a, [contenteditable='true'], [role='slider']") ||
+      (!allowButtons && target.closest("button")),
   );
 }
