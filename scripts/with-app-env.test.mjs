@@ -16,6 +16,12 @@ import {
 const execFileAsync = promisify(execFile);
 const FIXTURE_ROOT = makeWorkspace('{"VITE_AUTH_ENABLED":"false"}');
 mkdirSync(join(FIXTURE_ROOT, "scripts"));
+mkdirSync(join(FIXTURE_ROOT, "node_modules"));
+symlinkSync(
+  join(projectRoot(), "node_modules/cross-spawn"),
+  join(FIXTURE_ROOT, "node_modules/cross-spawn"),
+  "junction",
+);
 const WRAPPER = join(FIXTURE_ROOT, "scripts/with-app-env.mjs");
 copyFileSync(join(projectRoot(), "scripts/with-app-env.mjs"), WRAPPER);
 copyFileSync(
@@ -107,6 +113,19 @@ test("the wrapper propagates the command's exit code", async () => {
   );
 });
 
+test("the wrapper passes each argument to a native program literally", async () => {
+  const args = ["workspace with spaces", "A & B", 'say "hello"', "", "%PATH%"];
+  const { stdout } = await execFileAsync(process.execPath, [
+    WRAPPER,
+    process.execPath,
+    "-e",
+    "process.stdout.write(JSON.stringify(process.argv.slice(1)))",
+    "--",
+    ...args,
+  ]);
+  assert.deepEqual(JSON.parse(stdout), args);
+});
+
 test("a signal-killed command is never reported as success", async () => {
   // The wrapper's own SIGTERM handler must not swallow the re-raised signal:
   // a cancelled build reporting exit 0 is a silently passing gate.
@@ -125,7 +144,7 @@ test("the CLI still runs when invoked through a symlinked path", async () => {
   // node realpaths import.meta.url but not process.argv[1], so a raw comparison
   // turns the wrapper into a no-op that exits 0 without starting anything.
   const link = join(mkdtempSync(join(tmpdir(), "app-env-link-")), "scripts");
-  symlinkSync(join(FIXTURE_ROOT, "scripts"), link);
+  symlinkSync(join(FIXTURE_ROOT, "scripts"), link, "junction");
   const { stdout } = await execFileAsync(
     process.execPath,
     [join(link, "with-app-env.mjs"), process.execPath, "-e", PRINT_FLAG],

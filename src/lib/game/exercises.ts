@@ -17,7 +17,7 @@ import {
   type RomanNumeral,
 } from "./music.ts";
 
-export type ExercisePlayback = "single" | "sequence" | "chord" | "progression" | "silent";
+export type ExercisePlayback = "single" | "sequence" | "chord" | "progression" | "rhythm" | "silent";
 
 export type Exercise = {
   type: string;
@@ -258,7 +258,7 @@ export function rhythmExercise(grade = 2, rng: () => number = Math.random): Exer
     notes: [60],
     correctAnswer: correct.name,
     options: shuffle(options.map((o) => o.name), rng),
-    playback: "silent",
+    playback: "rhythm",
     metadata: { beats: correct.beats, meter: correct.meter },
     explain: `${correct.name}: ${correct.beats.join(" + ")} = ${total} beats in ${correct.meter}. ${correct.body}`,
   };

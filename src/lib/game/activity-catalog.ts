@@ -89,7 +89,7 @@ const voice = (
   solution: number[],
   instruction: string,
   options: Partial<
-    Pick<VoiceTask, "choices" | "positions" | "chords" | "initial" | "hideReference">
+    Pick<VoiceTask, "choices" | "positions" | "chords" | "initial" | "hideReference" | "transformation">
   > = {},
 ): VoiceTask => ({
   kind: "voice",
@@ -1051,7 +1051,7 @@ export const LESSON_ACTIVITIES: Record<string, LessonActivity> = {
         [60, 62, 64, 60],
         [67, 69, 71, 67],
         "Transpose C4–D4–E4–C4 up seven semitones. Keep the order and every melodic interval. The reference row is the subject, not a simultaneous bass.",
-        { positions: ["C4 + 7", "D4 + 7", "E4 + 7", "C4 + 7"] },
+        { transformation: "transpose", positions: ["C4 + 7", "D4 + 7", "E4 + 7", "C4 + 7"] },
       ),
     ],
   },
@@ -1068,6 +1068,7 @@ export const LESSON_ACTIVITIES: Record<string, LessonActivity> = {
         {
           choices: choices([56, 58, 60, 62, 64], { 56: "Ab3", 58: "Bb3" }),
           positions: ["Start on C4", "Down 2", "Down 2", "Up 4"],
+          transformation: "invert",
         },
       ),
     ],
@@ -1099,6 +1100,7 @@ export const LESSON_ACTIVITIES: Record<string, LessonActivity> = {
         {
           choices: choices([60, 61, 62, 63, 64, 65, 66], { 61: "C#4", 63: "D#4", 66: "F#4" }),
           positions: ["0 + 2", "1 + 2", "4 + 2"],
+          transformation: "transpose",
         },
       ),
       voice(
@@ -1111,6 +1113,7 @@ export const LESSON_ACTIVITIES: Record<string, LessonActivity> = {
         {
           choices: choices([60, 61, 62, 63, 64, 65, 66], { 61: "C#4", 63: "D#4", 66: "F#4" }),
           positions: ["Last becomes first", "Middle stays middle", "First becomes last"],
+          transformation: "retrograde",
         },
       ),
     ],

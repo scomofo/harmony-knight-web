@@ -168,15 +168,18 @@ it("Strike resumes the same run and preserves earned session points", () => {
     context as unknown as CanvasRenderingContext2D,
   );
   render(<RealtimeScreen />);
-  click("Start run");
+  const control = screen.getByRole("button", { name: "Start run" });
+  control.focus();
+  fireEvent.click(control);
   tick(1552);
-  fireEvent.keyDown(window, { code: "KeyD" });
+  expect(document.activeElement).toBe(control);
+  fireEvent.keyDown(control, { code: "KeyD" });
   expect(useGameStore.getState().harmonyPoints).toBe(8);
   click("Pause run");
   tick(10000);
   click("Resume run");
   tick(672);
-  fireEvent.keyDown(window, { code: "KeyF" });
+  fireEvent.keyDown(document.activeElement!, { code: "Digit2" });
   click("End run");
   expect(within(screen.getByRole("dialog")).getByText("+16")).toBeTruthy();
   const points = useGameStore.getState().harmonyPoints;

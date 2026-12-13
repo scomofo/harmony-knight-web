@@ -41,6 +41,7 @@ export type VoiceTask = ExerciseBase & {
     | "dorian";
   chords?: number[][];
   tonic?: number;
+  transformation?: "transpose" | "invert" | "retrograde";
   /** Note-building tasks have no lower reference voice. */
   hideReference?: boolean;
 };

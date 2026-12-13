@@ -1016,7 +1016,7 @@ describe("practice corrections", () => {
     assert.equal(engine.recordAnswer({ midi: 60 }).updatedSRItem, null);
   });
 
-  it("starts a new independent attempt in the next round", () => {
+  it("counts a new independent attempt without extending an early review", () => {
     const engine = focusedEngine();
     engine.recordAnswer({ midi: 64 });
     engine.generateQuestion();
@@ -1026,7 +1026,7 @@ describe("practice corrections", () => {
     assert.equal(engine.questionHadError, false);
     const fresh = engine.recordAnswer({ midi: 60 });
     assert.equal(fresh.firstAttempt, true);
-    assert.equal(fresh.updatedSRItem?.intervalDays, 3);
+    assert.deepEqual(fresh.updatedSRItem, corrected);
   });
 
   it("does not generate a question for an empty review list", () => {

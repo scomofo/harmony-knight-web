@@ -1,6 +1,5 @@
 import { useRef } from "react";
 import { Link } from "@tanstack/react-router";
-import { playRhythmPattern } from "@/lib/game/audio";
 import { topicPlainName, topicWeights } from "@/lib/game/adapt";
 import {
   createMixedSession,
@@ -9,13 +8,11 @@ import {
   type MixedBoost,
   type MixedSession,
 } from "@/lib/game/mixed-session";
-import { RHYTHM_BPM } from "@/lib/game/rhythm";
 import { useGameStore } from "@/lib/game/store";
 import { todayKey } from "@/lib/game/study-session";
-import type { Exercise } from "@/lib/game/exercises";
 import { Button } from "@/components/ui/button";
 import { KeySignature } from "./key-signature";
-import { playExercise, QuizScreen } from "./quiz-screen";
+import { QuizScreen } from "./quiz-screen";
 import { GameShell } from "./shell";
 
 /**
@@ -81,21 +78,11 @@ export function MixedScreen() {
     );
   }
 
-  const play = (ex: Exercise) => {
-    if (ex.type === "rhythm") {
-      const beats = (ex.metadata?.beats as number[] | undefined) ?? [1, 1, 1, 1];
-      playRhythmPattern(beats, RHYTHM_BPM);
-      return;
-    }
-    playExercise(ex);
-  };
-
   return (
     <QuizScreen
       title="Mixed practice"
       topicId={(ex) => String(ex.metadata?.topicId ?? "sensory")}
       make={() => session.next().exercise}
-      play={play}
       endless
       intro={
         "Every study you have unlocked, shuffled into one session. No finish line — end whenever you are done." +
