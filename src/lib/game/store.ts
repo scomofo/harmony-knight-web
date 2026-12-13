@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import { gameStorage } from "./save-storage.ts";
 import {
   BROKEN_BLADE_LENGTH,
   FEVER_THRESHOLD,
@@ -658,15 +659,9 @@ export const useGameStore = create<GameState>()(
     }),
     {
       name: "harmony-knight-save",
-      storage: createJSONStorage(() =>
-        typeof window === "undefined"
-          ? {
-              getItem: () => null,
-              setItem: () => {},
-              removeItem: () => {},
-            }
-          : localStorage,
-      ),
+      storage: createJSONStorage(() => typeof window === "undefined"
+        ? { getItem: () => null, setItem: () => {}, removeItem: () => {} }
+        : gameStorage),
       skipHydration: true,
       // Zustand's default merge is shallow: retain new settings for pre-course saves.
       merge: (persisted, current) => {

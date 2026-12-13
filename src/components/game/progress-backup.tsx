@@ -10,6 +10,8 @@ import {
 } from "@/lib/game/progress-backup";
 import { setMasterGain, stopTones } from "@/lib/game/audio";
 
+import { gameStorage } from "@/lib/game/save-storage";
+
 export function downloadBackup(text: string, name = "harmony-knight-progress") {
   const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
   const a = document.createElement("a");
@@ -33,6 +35,17 @@ export function ProgressBackupPanel() {
         Keep a copy of your lessons, practice history, settings, drafts and saved music. Importing
         replaces the progress in this browser.
       </p>
+      {gameStorage.recovery() !== null && (
+        <div role="status" className="space-y-2">
+          <p>The previous save could not be read. You can download its original contents for recovery.
+            {gameStorage.usingMemory() && " Storage is full. Export new progress before closing this session."}
+          </p>
+          <Button variant="outline" onClick={() => {
+            const raw = gameStorage.recovery();
+            if (raw !== null) downloadBackup(raw, "harmony-knight-unreadable");
+          }}>Download unreadable save</Button>
+        </div>
+      )}
       <Button
         variant="outline"
         onClick={() => {
