@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { playTeachingPlan } from "@/lib/game/audio";
 import { useGameStore } from "@/lib/game/store";
+import { phraseStorageKey } from "@/lib/game/phrase-storage";
 function playPhrase(onsets: number[], beat: number, beats: number) {
   return playTeachingPlan({
     events: onsets.map((onset) => ({ at: onset * beat, duration: 0.16, notes: [60] })),
@@ -32,7 +33,7 @@ const ACTIONS: Record<string, string> = {
 
 /** The same four-bar study appears in both apps; saves stay local to each app. */
 export function SharedPhrase({ instrument = "theory" }: { instrument?: string }) {
-  const storageKey = `shared-phrase-v1:${instrument}`;
+  const storageKey = phraseStorageKey(instrument);
   const [stage, setStage] = useState(0);
   const [note, setNote] = useState("");
   const [notice, setNotice] = useState("");

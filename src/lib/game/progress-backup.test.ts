@@ -9,6 +9,55 @@ import { useGameStore } from "./store.ts";
 import { activityForUnit } from "./activity-catalog.ts";
 import { unitById } from "./course.ts";
 import { freshUnitProgress, servedChecks } from "./learning.ts";
+import { MAX_NOTE_INTERVAL_DAYS, newSRItem, scheduleItem } from "./sr.ts";
+
+it("keeps repeated free practice exportable and caps intervals as reviews come due", () => {
+  const now = new Date("2026-12-12T12:00:00Z");
+  let item = scheduleItem(newSRItem("note_60", "note-reading", 0), "good", now);
+  for (let i = 0; i < 100; i++) item = scheduleItem(item, "good", now);
+  assert.equal(item.repetitions, 1);
+  assert.equal(item.intervalDays, 1);
+  for (let i = 0; i < 50; i++) {
+    item = scheduleItem(item, "good", new Date(item.nextReviewAt));
+    assert.ok(item.intervalDays <= MAX_NOTE_INTERVAL_DAYS);
+  }
+  assert.equal(item.intervalDays, MAX_NOTE_INTERVAL_DAYS);
+  useGameStore.getState().resetProgress();
+  useGameStore.getState().updateSRItem(item);
+  assert.deepEqual(readProgressBackup(makeProgressBackup()).data.srItems.note_60, item);
+});
+
+it("repairs legacy oversized note dates on hydration before the next answer or export", async () => {
+  const persist = useGameStore.persist;
+  const storage = persist.getOptions().storage;
+  const saved = {
+    ...newSRItem("note_60", "note-reading", 0),
+    repetitions: 17,
+    intervalDays: 3_000_000,
+    lastReviewedAt: "2026-12-12T12:00:00.000Z",
+    nextReviewAt: "+010240-09-01T12:00:00.000Z",
+  };
+  try {
+    const state = { ...readProgressBackup(makeProgressBackup()).data, srItems: { note_60: saved } };
+    persist.setOptions({
+      storage: { getItem: () => ({ state, version: 0 }), setItem() {}, removeItem() {} },
+    });
+    await persist.rehydrate();
+    const repaired = readProgressBackup(makeProgressBackup()).data.srItems.note_60!;
+    assert.equal(repaired.intervalDays, MAX_NOTE_INTERVAL_DAYS);
+    assert.equal(repaired.repetitions, 17);
+    assert.equal(
+      Date.parse(repaired.nextReviewAt),
+      Date.parse(saved.lastReviewedAt) + MAX_NOTE_INTERVAL_DAYS * 864e5,
+    );
+    const due = scheduleItem(repaired, "good", new Date(repaired.nextReviewAt));
+    assert.equal(due.repetitions, 18);
+    assert.equal(due.intervalDays, MAX_NOTE_INTERVAL_DAYS);
+  } finally {
+    persist.setOptions({ storage });
+    useGameStore.getState().resetProgress();
+  }
+});
 
 it("round-trips lesson drafts, assisted history, settings and saved music without replacing store methods", () => {
   useGameStore.getState().resetProgress();

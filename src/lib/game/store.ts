@@ -1,6 +1,7 @@
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
-import { gameStorage } from "./save-storage.ts";
+import { persist } from "zustand/middleware";
+import { createProgressStorage, SAVE_KEY } from "./save-storage.ts";
+import { validateData } from "./save-schema.ts";
 import {
   BROKEN_BLADE_LENGTH,
   FEVER_THRESHOLD,
@@ -10,7 +11,8 @@ import {
   topicCountsForGrade,
   type AppRoute,
 } from "./curriculum.ts";
-import { newSRItem, type SRItem } from "./sr.ts";
+import { limitNoteInterval, newSRItem, type SRItem } from "./sr.ts";
+import { clearPhraseProgress } from "./phrase-storage.ts";
 import { recordNoteAttempt, weakNotesFor, type NoteHistory } from "./review.ts";
 import { unitById } from "./course.ts";
 import { activityForUnit } from "./activity-catalog.ts";
@@ -119,7 +121,7 @@ type GameState = {
   updateLearningActivity: (id: string, action: ActivityAction) => void;
   editCreation: (chapter: number, patch: Partial<CreationDraft>) => void;
   saveCreation: (chapter: number) => boolean;
-  loadCreation: (id: string) => void;
+  loadCreation: (id: string) => boolean;
   newCreation: (chapter: number) => void;
   setConfidence: (value: number) => void;
   patchSettings: (patch: Partial<Settings>) => void;
@@ -309,6 +311,27 @@ const initial = {
 };
 
 export type GameSave = Omit<typeof initial, "hydrated">;
+
+function migrateSave(persisted: unknown) {
+  const saved = persisted as Partial<GameSave> | undefined;
+  return {
+    ...initial,
+    ...saved,
+    settings: { ...initial.settings, ...saved?.settings },
+    unitProgress: saved?.unitProgress ?? {},
+    gradeTopicCorrect: saved?.gradeTopicCorrect ?? {},
+    activityProgress: saved?.activityProgress ?? {},
+    practicalReviews: saved?.practicalReviews ?? {},
+    conceptPractice: saved?.conceptPractice ?? {},
+    creationDrafts: saved?.creationDrafts ?? {},
+    creations: saved?.creations ?? [],
+    learningDays: saved?.learningDays ?? [],
+    activeUnitId: saved?.activeUnitId ?? null,
+    srItems: Object.fromEntries(
+      Object.entries(saved?.srItems ?? {}).map(([id, item]) => [id, limitNoteInterval(item)]),
+    ),
+  };
+}
 
 export const useGameStore = create<GameState>()(
   persist(
@@ -503,13 +526,23 @@ export const useGameStore = create<GameState>()(
       },
       loadCreation: (id) => {
         const saved = get().creations.find((c) => c.id === id);
-        if (saved)
-          set({
-            creationDrafts: {
-              ...get().creationDrafts,
-              [saved.chapter]: { ...saved, savedId: saved.id },
-            },
-          });
+        if (!saved) return false;
+        const draft = get().creationDrafts[saved.chapter];
+        if (draft?.savedId === id) return true;
+        // Only this chapter's draft will be displaced. Preserve any work in it first.
+        if (
+          draft &&
+          JSON.stringify(draft) !== JSON.stringify(freshCreation(saved.chapter)) &&
+          !get().saveCreation(saved.chapter)
+        )
+          return false;
+        set({
+          creationDrafts: {
+            ...get().creationDrafts,
+            [saved.chapter]: { ...saved, savedId: saved.id },
+          },
+        });
+        return true;
       },
       newCreation: (chapter) => {
         if (CHAPTER_CREATIONS[chapter])
@@ -647,7 +680,7 @@ export const useGameStore = create<GameState>()(
           },
         });
       },
-      resetProgress: () =>
+      resetProgress: () => {
         set({
           ...initial,
           hydrated: true,
@@ -655,32 +688,19 @@ export const useGameStore = create<GameState>()(
           lastActiveAt: new Date().toISOString(),
           questsDay: dayKey(),
           quests: defaultQuests(0),
-        }),
+        });
+        if (typeof window !== "undefined") clearPhraseProgress(window.localStorage);
+      },
     }),
     {
-      name: "harmony-knight-save",
-      storage: createJSONStorage(() => typeof window === "undefined"
-        ? { getItem: () => null, setItem: () => {}, removeItem: () => {} }
-        : gameStorage),
+      name: SAVE_KEY,
+      storage: createProgressStorage((data) => validateData(migrateSave(data))),
       skipHydration: true,
-      // Zustand's default merge is shallow: retain new settings for pre-course saves.
-      merge: (persisted, current) => {
-        const saved = persisted as Partial<GameState> | undefined;
-        return {
-          ...current,
-          ...saved,
-          settings: { ...current.settings, ...saved?.settings },
-          unitProgress: saved?.unitProgress ?? {},
-          gradeTopicCorrect: saved?.gradeTopicCorrect ?? {},
-          activityProgress: saved?.activityProgress ?? {},
-          practicalReviews: saved?.practicalReviews ?? {},
-          conceptPractice: saved?.conceptPractice ?? {},
-          creationDrafts: saved?.creationDrafts ?? {},
-          creations: saved?.creations ?? [],
-          learningDays: saved?.learningDays ?? [],
-          activeUnitId: saved?.activeUnitId ?? null,
-        };
-      },
+      merge: (persisted, current) => ({
+        ...current,
+        ...migrateSave(persisted),
+        hydrated: current.hydrated,
+      }),
       partialize: (s) => {
         // Persist only the declared data fields, never actions or unknown imported keys.
         return Object.fromEntries(

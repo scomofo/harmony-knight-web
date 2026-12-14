@@ -18,7 +18,7 @@
     "test": "npm run test:template && npm run test:unit && npm run test:ui",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "test:template": "node --test 'scripts/**/*.test.mjs'",
+    "test:template": "node scripts/test-template.mjs",
     "test:unit": "node --experimental-strip-types --test src/lib/game/*.test.ts",
     "test:ui": "vitest run",
     "test:learning-flow": "node --experimental-strip-types scripts/learning-flow-browser.mjs"
@@ -47,6 +47,7 @@
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^5.2.0",
+    "cross-spawn": "^7.0.6",
     "eslint": "^9.20.0",
     "eslint-config-prettier": "^10.1.1",
     "eslint-plugin-prettier": "^5.2.6",

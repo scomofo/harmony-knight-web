@@ -3,8 +3,9 @@
 Development prefers port 8086; it is a default, not a required port.
 `startup.sh` resolves its own repository directory and starts `npm run dev`
 in the background. On Windows, use `node scripts/dev-server.mjs` for the same
-background startup, or `npm run dev` for a foreground server. Both npm and
-Vite `.cmd` shims use the Windows-only shell option in the environment wrapper.
+background startup, or `npm run dev` for a foreground server. The environment
+wrapper uses `cross-spawn` to launch native executables and Windows npm and
+Vite `.cmd` shims with their argument boundaries intact.
 
 Port selection is shared by startup and direct `npm run dev`:
 
@@ -26,17 +27,20 @@ instead of silently changing the serving port. Inspect `.grok/dev.log` if a
 background child fails to initialize. Ordinary build and preview commands
 continue through the existing auth-environment wrapper.
 
-Startup leaves built-output previews unchanged.
+On Linux, `npm run preview:restart` starts a built-output preview on port 8081.
+`npm run preview:stop` checks the listener's working directory and Vite command.
+A different checkout or an unidentified listener causes either command to stop
+with an error. The managed preview also records its PID and kernel start time.
 
 ## Focused verification
 
 ```sh
-node --test scripts/dev-ports.test.mjs scripts/dev-launch.test.mjs
-node --test scripts/with-app-env.test.mjs scripts/preview.test.mjs
+npm ci
+npm run test:template
 ```
 
-The first command uses Node-only fixtures: real TCP/HTTP listeners, startup,
-npm and the environment wrapper, with a small server standing in for Vite.
-The `Dev launcher` workflow runs these checks on Linux and native Windows,
-including a real `.cmd` fixture and a repository path containing spaces.
-These checks do not certify the complete application build or curriculum.
+The script test runner discovers `*.test.mjs` recursively under `scripts/`
+and fails if it finds no files. Launcher tests exercise real TCP/HTTP
+listeners, npm and the environment wrapper with a small server standing in
+for Vite. The `Dev launcher` workflow runs the suite on Linux and native
+Windows, including a real `.cmd` fixture and a checkout path containing spaces.

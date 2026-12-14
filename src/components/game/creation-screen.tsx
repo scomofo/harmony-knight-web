@@ -293,14 +293,12 @@ function Composer({ chapter }: { chapter: number }) {
                         params={{ chapter: String(piece.chapter) }}
                         onClick={(event) => {
                           player.stop();
-                          if (!save(chapter)) {
+                          if (!load(piece.id)) {
                             event.preventDefault();
                             setMessage(
-                              "Add a note or hit and save this draft before switching pieces.",
+                              `Chapter ${piece.chapter + 1} has an unfinished draft. Open that chapter and save its draft before switching pieces.`,
                             );
-                            return;
                           }
-                          load(piece.id);
                         }}
                       >
                         Edit {piece.title}

@@ -1,5 +1,8 @@
 export type SRResponse = "again" | "hard" | "good" | "easy";
 
+const DAY_MS = 86_400_000;
+export const MAX_NOTE_INTERVAL_DAYS = 30;
+
 export type SRItem = {
   id: string;
   topic: string;
@@ -24,7 +27,22 @@ export function newSRItem(id: string, topic: string, gradeLevel: number): SRItem
   };
 }
 
+/** Older versions extended the interval on every free-practice answer. */
+export function limitNoteInterval(item: SRItem, now = new Date()): SRItem {
+  if (item.intervalDays <= MAX_NOTE_INTERVAL_DAYS) return item;
+  const reviewedAt = Date.parse(item.lastReviewedAt ?? "");
+  const start = Number.isFinite(reviewedAt) ? reviewedAt : now.getTime();
+  return {
+    ...item,
+    intervalDays: MAX_NOTE_INTERVAL_DAYS,
+    nextReviewAt: new Date(start + MAX_NOTE_INTERVAL_DAYS * DAY_MS).toISOString(),
+  };
+}
+
 export function scheduleItem(item: SRItem, response: SRResponse, now = new Date()): SRItem {
+  item = limitNoteInterval(item, now);
+  if (response !== "again" && item.repetitions > 0 && Date.parse(item.nextReviewAt) > now.getTime())
+    return item;
   let easeFactor = item.easeFactor;
   let repetitions = item.repetitions;
   let intervalDays = item.intervalDays;
@@ -54,8 +72,8 @@ export function scheduleItem(item: SRItem, response: SRResponse, now = new Date(
       break;
   }
 
-  const next =
-    response === "again" ? now : new Date(now.getTime() + intervalDays * 24 * 60 * 60 * 1000);
+  intervalDays = Math.min(intervalDays, MAX_NOTE_INTERVAL_DAYS);
+  const next = new Date(now.getTime() + intervalDays * DAY_MS);
 
   return {
     ...item,

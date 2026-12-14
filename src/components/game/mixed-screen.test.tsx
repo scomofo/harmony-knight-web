@@ -2,6 +2,8 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { MixedScreen } from "./mixed-screen";
 import { useGameStore } from "@/lib/game/store";
+import { playRhythmPattern } from "@/lib/game/audio";
+import { RHYTHM_BPM } from "@/lib/game/rhythm";
 
 it("shows a fresh learner the honest locked state — no session, no questions", () => {
   useGameStore.getState().resetProgress();
@@ -29,6 +31,27 @@ it("deals an endless mixed session once studies are unlocked", () => {
   expect(screen.getByText(/0\/1|1\/1/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   expect(screen.getByText(/· question 2/)).toBeTruthy();
+});
+
+it("lets a touch learner hear the mixed rhythm before answering", () => {
+  useGameStore.getState().resetProgress();
+  useGameStore.setState({ gradeLevel: 2 });
+  render(<MixedScreen />);
+  // At grade 2 a bag contains one listening question and one rhythm question.
+  const answerButton = () => screen.getByRole("button", { name: /^1/ });
+  if (!screen.queryByText(/Which rhythm did you hear/)) {
+    fireEvent.click(answerButton());
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  }
+  expect(screen.getByText(/Which rhythm did you hear/)).toBeTruthy();
+  const hear = screen.getByRole("button", { name: "Hear example" });
+  fireEvent.pointerDown(hear, { pointerType: "touch" });
+  fireEvent.pointerUp(hear, { pointerType: "touch" });
+  fireEvent.click(hear);
+  expect(playRhythmPattern).toHaveBeenCalledWith(expect.any(Array), RHYTHM_BPM);
+  expect(useGameStore.getState().mastery.rhythm).toBeUndefined();
+  fireEvent.click(answerButton());
+  expect(useGameStore.getState().mastery.rhythm?.attempts).toBe(1);
 });
 
 it("names the emphasis when a topic's weight is raised — and only then", () => {

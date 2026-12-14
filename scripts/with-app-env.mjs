@@ -20,7 +20,7 @@
  * `process.env`, which is why the merge has to happen before Vite starts.
  */
 import { resolveDevPort } from "./dev-ports.mjs";
-import { spawn } from "node:child_process";
+import spawn from "cross-spawn";
 import { readFileSync, realpathSync } from "node:fs";
 import { constants as osConstants } from "node:os";
 import { dirname, join } from "node:path";
@@ -132,7 +132,7 @@ async function main(argv) {
   const child = spawn(command, args, {
     stdio: "inherit",
     env,
-    shell: process.platform === "win32",
+    windowsHide: true,
   });
   // The dev server is long-running and is stopped by signalling this wrapper.
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {

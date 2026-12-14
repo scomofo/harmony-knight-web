@@ -4,13 +4,14 @@
  *
  * `vite preview` is strictPort, so a preview left over from an earlier turn
  * both fails the next start and keeps serving the previous build's output.
- * Every restart therefore kills the current port owner first, whoever started
- * it. Owners come from /proc, so this runs only inside the Linux sandbox.
+ * Stop only this checkout's preview. A foreign listener makes restart fail.
+ * Process and socket identity come from /proc inside the Linux sandbox.
  *
  *   node scripts/preview.mjs stop|restart
  */
 import { spawn } from "node:child_process";
 import {
+  closeSync,
   existsSync,
   mkdirSync,
   openSync,
@@ -20,7 +21,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const PREVIEW_PORT = 8081;
@@ -44,20 +45,21 @@ export function parsePreviewArgs(argv) {
 }
 
 export function parsePid(text) {
-  const pid = Number.parseInt(String(text ?? "").trim(), 10);
+  const value = String(text ?? "").trim();
+  if (!/^\d+$/.test(value)) return null;
+  const pid = Number(value);
   // pid 1 is the sandbox init — never the preview, and dangerous to signal.
-  return Number.isInteger(pid) && pid > 1 ? pid : null;
+  return Number.isSafeInteger(pid) && pid > 1 ? pid : null;
 }
 
-/** pgid of a process from its /proc/<pid>/stat line. */
-export function parsePgid(stat) {
+/** Kernel start time (field 22), used to detect PID reuse between signals. */
+export function processStart(stat) {
   const line = String(stat ?? "");
-  // The comm field is parenthesised and may itself contain spaces; state, ppid
-  // and pgrp are the three fields after it.
+  // comm may contain spaces and parentheses. The first field after it is #3.
   const end = line.lastIndexOf(") ");
   if (end === -1) return null;
-  const pgid = Number.parseInt(line.slice(end + 2).split(/\s+/)[2], 10);
-  return Number.isInteger(pgid) && pgid > 0 ? pgid : null;
+  const start = line.slice(end + 2).split(/\s+/)[19];
+  return start && /^\d+$/.test(start) ? start : null;
 }
 
 const TCP_LISTEN = "0A";
@@ -74,37 +76,30 @@ export function parseListenerInodes(procNetTcp, port) {
   return inodes;
 }
 
-export function looksLikePreviewProcess(cmdline) {
-  // /proc/<pid>/cmdline is NUL-separated.
-  const argv = String(cmdline ?? "")
-    .split("\0")
-    .filter(Boolean)
-    .join(" ");
-  // The sandbox service runs scripts/preview-thumbnail.mjs in this box, and
-  // this script can be running concurrently: neither is ever a target.
-  if (/\bpreview[\w-]*\.mjs\b/.test(argv)) return false;
-  // The `npm run preview` wrapper (`npm-cli.js run preview`) and its vite child.
-  // `preview` must be the whole script name: `run preview:stop`/`preview:restart`
-  // are this tooling's own wrappers, and `vite build --outDir preview-dist` is
-  // not a server.
-  return /\brun\s+preview(?:\s|$)/.test(argv) || /\bvite\b\s+preview\b/.test(argv);
+export function isCheckoutPreview(info, root) {
+  if (!info?.start || info.cwd !== root) return false;
+  const [node, script, ...args] = info.argv;
+  if (!node || !script || !["node", "nodejs"].includes(basename(node))) return false;
+  const vite = join(root, "node_modules/vite/bin/vite.js");
+  const entry = resolve(root, script);
+  if (entry === join(root, "scripts/with-app-env.mjs")) {
+    return args.length === 3 && args[0] === node && args[1] === vite && args[2] === "preview";
+  }
+  return (
+    (entry === vite || entry === join(root, "node_modules/.bin/vite")) && args[0] === "preview"
+  );
 }
 
-/**
- * Pids to signal. Port owners are owners by definition; the pidfile pid is only
- * a claim left by an earlier run — pids are re-used across hibernate/revive, so
- * signal it only when its command line still looks like the preview.
- */
-export function previewOwners({ portPids, pidFilePid, cmdlineOf }) {
-  const owners = new Set(portPids);
-  if (
-    pidFilePid !== null &&
-    !owners.has(pidFilePid) &&
-    looksLikePreviewProcess(cmdlineOf(pidFilePid))
-  ) {
-    owners.add(pidFilePid);
+/** A listener must match the current checkout. An unbound startup also needs its saved start time. */
+export function previewOwners({ portPids, saved, processOf, root }) {
+  const owners = new Map();
+  for (const pid of new Set([...portPids, ...(saved ? [saved.pid] : [])])) {
+    const info = processOf(pid);
+    if (isCheckoutPreview(info, root) && (portPids.includes(pid) || info.start === saved?.start)) {
+      owners.set(pid, info.start);
+    }
   }
-  return [...owners];
+  return owners;
 }
 
 async function waitForExit(pids, { isAlive, sleep, timeoutMs, pollMs }) {
@@ -158,54 +153,25 @@ export function stopOutcome({ signalled, stubborn, after }) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function isAlive(pid) {
+function processOf(pid) {
   try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return err?.code === "EPERM";
-  }
-}
-
-function pgidOf(pid) {
-  try {
-    return parsePgid(readFileSync(`/proc/${pid}/stat`, "utf8"));
+    const dir = `/proc/${pid}`;
+    return {
+      start: processStart(readFileSync(join(dir, "stat"), "utf8")),
+      cwd: readlinkSync(join(dir, "cwd")),
+      argv: readFileSync(join(dir, "cmdline"), "utf8").split("\0").filter(Boolean),
+    };
   } catch {
     return null;
   }
 }
 
-function killPid(pid, signal) {
-  // restart() detaches the server into its own process group, so signal the
-  // group to reach `vite` under the `npm` wrapper. Only for a leader: `-pid` on
-  // a pid that leads no group still reaches any unrelated group numbered pid.
-  if (pgidOf(pid) === pid) {
-    try {
-      process.kill(-pid, signal);
-      return;
-    } catch {
-      // The group exited between the pgid read and the signal.
-    }
-  }
-  try {
-    process.kill(pid, signal);
-  } catch {
-    // Exited between the liveness check and the signal.
-  }
-}
-
-function cmdlineOf(pid) {
-  try {
-    return readFileSync(`/proc/${pid}/cmdline`, "utf8");
-  } catch {
-    // Usually a dead pid — the stale pidfile this corroboration exists for.
-    return "";
-  }
-}
-
 function readPidFile() {
   try {
-    return parsePid(readFileSync(PID_FILE, "utf8"));
+    const saved = JSON.parse(readFileSync(PID_FILE, "utf8"));
+    // Old numeric pidfiles lack a birth time. Their listening Vite process is
+    // still discoverable independently through its socket.
+    return saved?.pid === parsePid(saved?.pid) && typeof saved?.start === "string" ? saved : null;
   } catch {
     return null;
   }
@@ -213,7 +179,8 @@ function readPidFile() {
 
 function pidsForSocketInodes(inodes) {
   const targets = new Set([...inodes].map((inode) => `socket:[${inode}]`));
-  const pids = [];
+  const found = new Set();
+  const pids = new Set();
   for (const entry of readdirSync("/proc")) {
     const pid = parsePid(entry);
     if (pid === null || pid === process.pid) continue;
@@ -226,16 +193,17 @@ function pidsForSocketInodes(inodes) {
     }
     for (const fd of fds) {
       try {
-        if (targets.has(readlinkSync(`/proc/${pid}/fd/${fd}`))) {
-          pids.push(pid);
-          break;
+        const socket = readlinkSync(`/proc/${pid}/fd/${fd}`);
+        if (targets.has(socket)) {
+          pids.add(pid);
+          found.add(socket);
         }
       } catch {
         // fd closed mid-scan.
       }
     }
   }
-  return pids;
+  return { pids: [...pids], unattributed: found.size !== targets.size };
 }
 
 /**
@@ -248,23 +216,42 @@ function portOwners() {
     let dump;
     try {
       dump = readFileSync(file, "utf8");
-    } catch {
-      // tcp6 is absent when the box has no IPv6.
-      continue;
+    } catch (error) {
+      if (file.endsWith("tcp6") && error.code === "ENOENT") continue;
+      throw error;
     }
     for (const inode of parseListenerInodes(dump, PREVIEW_PORT)) inodes.add(inode);
   }
-  const pids = inodes.size > 0 ? pidsForSocketInodes(inodes) : [];
-  return { pids, unattributed: inodes.size > 0 && pids.length === 0 };
+  return inodes.size > 0 ? pidsForSocketInodes(inodes) : { pids: [], unattributed: false };
 }
 
 async function stop(announce = true) {
+  const before = portOwners();
   const owners = previewOwners({
-    portPids: portOwners().pids,
-    pidFilePid: readPidFile(),
-    cmdlineOf,
+    portPids: before.pids,
+    saved: readPidFile(),
+    processOf,
+    root: ROOT,
   });
-  const { signalled, stubborn } = await terminatePids(owners, { kill: killPid, isAlive, sleep });
+  if (before.unattributed || before.pids.some((pid) => !owners.has(pid))) {
+    console.error(
+      `[preview] port ${PREVIEW_PORT} has a listener that is not verified as this checkout's preview`,
+    );
+    return false;
+  }
+  const isAlive = (pid) => {
+    const info = processOf(pid);
+    return isCheckoutPreview(info, ROOT) && info.start === owners.get(pid);
+  };
+  const kill = (pid, signal) => {
+    if (!isAlive(pid)) return;
+    try {
+      process.kill(pid, signal);
+    } catch (error) {
+      if (error.code !== "ESRCH") throw error;
+    }
+  };
+  const { signalled, stubborn } = await terminatePids([...owners.keys()], { kill, isAlive, sleep });
 
   const outcome = stopOutcome({ signalled, stubborn, after: portOwners() });
   if (!outcome.ok) {
@@ -284,7 +271,14 @@ async function waitForReady(failure) {
     try {
       // Any HTTP response means the server is bound; a 404 is still ready.
       await fetch(PREVIEW_URL, { signal: AbortSignal.timeout(2000) });
-      return true;
+      const { pids, unattributed } = portOwners();
+      if (
+        !unattributed &&
+        pids.length &&
+        pids.every((pid) => isCheckoutPreview(processOf(pid), ROOT))
+      )
+        return true;
+      await sleep(250);
     } catch {
       await sleep(250);
     }
@@ -297,21 +291,31 @@ async function restart() {
 
   mkdirSync(dirname(LOG_FILE), { recursive: true });
   const log = openSync(LOG_FILE, "a");
-  const child = spawn("npm", ["run", "preview"], {
-    cwd: ROOT,
-    detached: true,
-    stdio: ["ignore", log, log],
-    shell: process.platform === "win32",
-  });
+  const child = spawn(
+    process.execPath,
+    [
+      join(ROOT, "scripts/with-app-env.mjs"),
+      process.execPath,
+      join(ROOT, "node_modules/vite/bin/vite.js"),
+      "preview",
+    ],
+    {
+      cwd: ROOT,
+      detached: true,
+      stdio: ["ignore", log, log],
+    },
+  );
+  closeSync(log);
   child.unref();
-  writeFileSync(PID_FILE, `${child.pid}\n`);
+  const start = child.pid && processOf(child.pid)?.start;
+  if (start) writeFileSync(PID_FILE, JSON.stringify({ pid: child.pid, start }));
 
   let failure = null;
   child.on("error", (err) => {
-    failure = `npm run preview could not be spawned: ${err.message}`;
+    failure = `preview could not be spawned: ${err.message}`;
   });
   child.on("exit", (code, signal) => {
-    failure = `npm run preview exited early (${signal ?? `code ${code}`})`;
+    failure = `preview exited early (${signal ?? `code ${code}`})`;
   });
 
   if (!(await waitForReady(() => failure))) {

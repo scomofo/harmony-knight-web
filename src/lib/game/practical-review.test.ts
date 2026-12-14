@@ -100,3 +100,33 @@ it("keeps named keys and minor-third spelling intact in early recall rounds", ()
     assert.equal(major.solution[0]![0]! % 12, 0);
   }
 });
+
+it("teaches the transformation graded by each post-tonal review", () => {
+  for (let round = 0; round < 4; round++) {
+    const task = reviewActivity("10-post-tonal", round)!.tasks[0]!;
+    assert.equal(task.kind, "voice");
+    if (task.kind !== "voice") throw new Error("voice expected");
+    const transpose = task.bass.map((midi) => midi + 2);
+    const retrograde = [...task.bass].reverse();
+    const isTranspose = round % 2 === 0;
+    assert.match(task.instruction, isTranspose ? /up 2 semitones/ : /retrograde.*reverse order/i);
+    assert.equal(evaluateActivity(task, [isTranspose ? transpose : retrograde]).correct, true);
+    assert.equal(evaluateActivity(task, [isTranspose ? retrograde : transpose]).correct, false);
+  }
+});
+
+it("retains the written chord names in the audio for harmony-listening reviews", () => {
+  for (const [unitId, activity] of Object.entries(LESSON_ACTIVITIES)) {
+    for (let round = 0; round < activity.tasks.length * 4; round++) {
+      const original = activity.tasks[round % activity.tasks.length]!;
+      if (original.kind !== "harmony-listening") continue;
+      const task = reviewActivity(unitId, round)!.tasks[0]!;
+      if (task.kind !== "harmony-listening") throw new Error("harmony-listening expected");
+      assert.deepEqual(task.solution, original.solution);
+      const pitchClasses = (chords: number[][]) => chords.map((chord) => chord.map((n) => n % 12));
+      for (const [i, clip] of task.clips.entries()) {
+        assert.deepEqual(pitchClasses(clip.chords), pitchClasses(original.clips[i]!.chords));
+      }
+    }
+  }
+});

@@ -31,6 +31,9 @@ The hall and Note progress screen show notes that **need work**, are **due now**
   After an answer is revealed, retries update the review schedule without earning points,
   changing first-try accuracy, or advancing a grade. A failed review keeps its shorter
   interval after correction.
+- Correct answers on a note before its due date keep the scheduled date. Due reviews
+  can extend the interval up to 30 days. Older, longer intervals are shortened to
+  30 days from the last review when the save loads.
 - Pause stops the session clock and answer input. Switching tabs pauses automatically;
   resume explicitly when ready. Keyboard shortcuts respect focused controls and results.
 - Existing saves keep their lifetime totals, lessons, grades, and settings. Older heatmap
