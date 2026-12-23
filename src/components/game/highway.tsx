@@ -36,7 +36,7 @@ export function NoteHighway({
   chart: Chart;
   running: boolean;
   reducedMotion: boolean;
-  onHit: (note: ChartNote, rating: HitWindow) => void;
+  onHit: (note: ChartNote | null, rating: HitWindow) => void;
   onComplete: () => void;
   onHud?: () => void;
   statsRef: React.MutableRefObject<HighwayStats>;
@@ -105,7 +105,7 @@ export function NoteHighway({
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [chart.durationSeconds, onComplete, onHit, reducedMotion, statsRef]);
+  }, [chart.durationSeconds, onComplete, onHit, onHud, reducedMotion, statsRef]);
 
   const tapLane = (lane: number) => {
     if (!runningRef.current || completedRef.current) return;
@@ -123,6 +123,8 @@ export function NoteHighway({
     if (!best || Math.abs(bestDelta) > HIT_WINDOW) {
       statsRef.current.combo = 0;
       statsRef.current.last = "miss";
+      statsRef.current.misses += 1;
+      onHit(null, "miss");
       playMidi(LANE_MIDIS[lane]!, 0.28, 0.75);
       flashRef.current = { lane, t: timeRef.current, kind: "miss" };
       onHud?.();
@@ -250,16 +252,25 @@ function draw(
 
   for (const n of notes) {
     if (n.hit && n.hit !== "miss") continue;
-    const y = hitY - ((n.time - t) / TRAVEL) * (h * 0.72);
+    // A stationary upcoming cue and a stationary target replace falling notes.
+    const lead = n.time - t;
+    if (reduced && (lead < -HIT_WINDOW || lead > 0.45 || n.hit)) continue;
+    const y = reduced ? hitY : hitY - (lead / TRAVEL) * (h * 0.72);
     if (y < -30 || y > h + 30) continue;
     const x = pad + n.lane * laneW + laneW / 2;
     const color = figureNoteColor(n.midi);
     const alpha = n.hit === "miss" ? 0.25 : 1;
     ctx.globalAlpha = alpha;
     ctx.fillStyle = color;
-    const size = reduced ? 14 : 16;
+    const size = 16;
     ctx.beginPath();
     ctx.arc(x, y, size, 0, Math.PI * 2);
+    if (reduced && lead > 0.05) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      continue;
+    }
     ctx.fill();
     ctx.strokeStyle = "rgba(11,14,18,0.55)";
     ctx.lineWidth = 2;

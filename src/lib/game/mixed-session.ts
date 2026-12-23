@@ -1,4 +1,4 @@
-import { studiesFor, type AppRoute, type TopicId } from "./curriculum.ts";
+import { MAX_GRADE, studiesFor, type AppRoute, type TopicId } from "./curriculum.ts";
 import {
   harmonyExercise,
   intervalExerciseForGrade,
@@ -9,33 +9,63 @@ import {
   sensoryExercise,
   triadExercise,
   type Exercise,
+  type ScaleMiss,
 } from "./exercises.ts";
 import { rngFor } from "./rng.ts";
 import { todayKey } from "./study-session.ts";
 
 /**
- * Mixed practice — the endless session (generated-practice Phase 3).
- *
- * The picker shape follows the original app's endless mode — choose a
- * family, deal a fresh item — but the pool is gated exactly the way the
- * Studies screens are gated today: a study enters the mix only when
- * `studiesFor(grade)` unlocks it, and every item is dealt by the same
- * grade-scoped generator the study's own screen uses. Nothing is served
- * from a locked study, ever; with fewer than two unlocked studies there
- * is no mix to make, and the factory returns null so the screen can say
- * so honestly instead of leaking a single-study (or worse, an
- * ahead-of-grade) session.
- *
- * Scope is an argument, not a lookup: today it carries the learner's
- * grade, and every generator below consumes scope. Adaptivity Phase 1
- * fills the scope's other field — per-topic `weights`, derived by
- * `adapt.ts` from the persisted mastery records — and the shuffle-bag
- * below deals at most one extra slot per bag to the weakest weighted
- * study. The generators still see only the grade; weighting changes
- * how often a study is dealt, never what it can deal.
+ * Grade unlocks establish the ranked pool. Completed lessons add matching
+ * unranked studies. Each shuffled bag includes all eligible studies plus at
+ * most one extra item targeted at the weakest topic.
  */
 
+export type StudyRoute =
+  "/sensory" | "/rhythm" | "/scale" | "/circle" | "/interval" | "/triad" | "/cadence";
+
+const LESSON_STUDIES: Record<string, StudyRoute> = {
+  "0-pitch": "/sensory",
+  "0-dynamics": "/sensory",
+  "0-timbre": "/sensory",
+  "0-pulse": "/rhythm",
+  "2-duration": "/rhythm",
+  "2-meter": "/rhythm",
+  "2-dots": "/rhythm",
+  "2-syncopation": "/rhythm",
+  "3-major": "/scale",
+  "3-minor": "/scale",
+  "3-signatures": "/circle",
+  "3-circle": "/circle",
+  "7-related": "/circle",
+  "4-intervals": "/interval",
+  "4-tension": "/interval",
+  "4-triads": "/triad",
+  "4-inversions": "/triad",
+  "5-function": "/cadence",
+  "5-cadences": "/cadence",
+  "5-open-endings": "/cadence",
+};
+
+export function studyForLesson(id: string): StudyRoute | undefined {
+  return Object.hasOwn(LESSON_STUDIES, id) ? LESSON_STUDIES[id] : undefined;
+}
+
+/** Lesson practice supplements the grade pool without awarding a drill rank. */
+export function courseStudies(
+  progress: Record<string, { completedAt: string | null }>,
+): StudyRoute[] {
+  return [
+    ...new Set(
+      Object.entries(LESSON_STUDIES).flatMap(([id, route]) =>
+        progress[id]?.completedAt ? [route] : [],
+      ),
+    ),
+  ];
+}
+
 export type MixedScope = {
+  completedStudies?: StudyRoute[];
+  scaleMiss?: ScaleMiss;
   /** The learner's current grade level (0–10). */
   grade: number;
   /**
@@ -90,7 +120,10 @@ const REGISTRY: RegistryEntry[] = [
   {
     route: "/scale",
     topics: ["scales"],
-    make: (scope, rng) => ({ exercise: scaleExercise(scope.grade, rng), topicId: "scales" }),
+    make: (scope, rng) => ({
+      exercise: scaleExercise(scope.grade, rng, scope.scaleMiss),
+      topicId: "scales",
+    }),
   },
   {
     route: "/circle",
@@ -134,14 +167,16 @@ const BY_ROUTE = new Map(REGISTRY.map((entry) => [entry.route, entry]));
  */
 export function mixedStudiesFor(scope: MixedScope): MixedStudy[] {
   const out: MixedStudy[] = [];
-  for (const study of studiesFor(scope.grade)) {
+  const completed = new Set<AppRoute>(scope.completedStudies);
+  for (const study of studiesFor(MAX_GRADE)) {
+    if (study.level > scope.grade && !completed.has(study.to)) continue;
     const entry = BY_ROUTE.get(study.to);
     if (entry)
       out.push({
         route: study.to,
         label: study.label,
         level: study.level,
-        topics: entry.topics,
+        topics: entry.topics.filter((t) => t !== "modulation" || scope.grade >= 7),
         make: entry.make,
       });
   }
@@ -235,6 +270,7 @@ export function createMixedSession(
   // copies are never adjacent and never straddle a boundary — the
   // boosted study's longest run is two, like any boundary repeat.
   let bag: MixedStudy[] = [];
+  let boostSlot = -1;
   let lastServed: MixedStudy | null = null;
   const refill = () => {
     bag = [...studies];
@@ -259,16 +295,15 @@ export function createMixedSession(
       // The only way no index is clean is a two-study pool whose other
       // study sits between the boosted study and the boundary on both
       // sides; appending then still caps the run at two.
-      const at =
-        clean.length > 0
-          ? clean[Math.floor(master() * clean.length)]!
-          : bag.length;
+      const at = clean.length > 0 ? clean[Math.floor(master() * clean.length)]! : bag.length;
       bag.splice(at, 0, extra);
+      boostSlot = at;
     }
   };
   refill();
 
   let draws = 0;
+  let pendingScale = scope.scaleMiss;
   return {
     studies,
     get draws() {
@@ -281,8 +316,28 @@ export function createMixedSession(
       // Each item's rng is seeded by its own draw index, so an item is
       // reproducible on its own and independent of dealing internals.
       const itemRng = rngFor("mixed-item", day, sessionIndex, draws);
-      const { exercise, topicId } = study.make(scope, itemRng);
-      exercise.metadata = { ...exercise.metadata, topicId, studyRoute: study.route };
+      const isExtra = boostSlot-- === 0;
+      // Extra circle problems target the specific weakness promised in the intro.
+      const { exercise, topicId } =
+        isExtra && study.route === "/circle" && boost
+          ? {
+              exercise:
+                boost.topicId === "modulation"
+                  ? relatedKeyExercise(itemRng)
+                  : keySignatureExercise(scope.grade >= 7 ? 6 : 4, itemRng),
+              topicId: boost.topicId,
+            }
+          : study.make(
+              { ...scope, scaleMiss: pendingScale, grade: Math.max(study.level, scope.grade) },
+              itemRng,
+            );
+      if (study.route === "/scale") pendingScale = undefined;
+      exercise.metadata = {
+        ...exercise.metadata,
+        topicId,
+        studyRoute: study.route,
+        unranked: study.level > scope.grade,
+      };
       draws++;
       return { exercise, study, topicId };
     },

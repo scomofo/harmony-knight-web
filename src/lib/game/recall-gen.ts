@@ -22,36 +22,13 @@ import { noteValueName } from "./rhythm.ts";
 import { rngFor } from "./rng.ts";
 import type { CheckQuestion } from "./lessons.ts";
 
-/**
- * Generated recall checks for due review (Phase 1 of generated practice).
- *
- * When a completed unit comes due, the learner is re-asked its concept with a
- * fresh pair of questions instead of the authored pair they have already
- * answered. Every generated answer is *derived* from the verified theory
- * core (`music.ts`) or the audited exercise families' own data — never
- * hand-written per item — and every unit's scope is capped at what that unit
- * has taught, using the same caps the exercise families already encode.
- *
- * A unit generates only when a verified generator family matches its concept.
- * The units NOT in this registry keep their authored checks at review:
- *   0-pulse, 1-alphabet, 1-staff, 1-landmarks, 1-steps, 2-syncopation,
- *   4-inversions, 5-melody, 6-voices, 6-parallels, 6-motion, 6-decoration,
- *   7-pivot, 7-tonicization, 7-secondary, 8-sevenths, 8-extensions,
- *   8-borrowed, 8-odd-meter, 8-polyrhythm, 9-line, 9-close,
- *   9-moving-species, 9-suspensions, 10-fugue, 10-development, 10-modes,
- *   10-post-tonal
- * (no clean verified family exists for their concepts — pitch-class sets,
- * species rules, seventh-chord spelling and the like are derivable in
- * principle, but no audited family generates them, so their coverage stays
- * authored until a family exists). recall-gen.test.ts pins this list.
- *
- * Pairs are a pure function of (unit, review round): the seed is
- * hash(unitId, reviewCount), both already persisted, so the screen, the
- * answer validator and the scheduler all derive the identical pair with no
- * new stored state, and the pair is stable across a mid-review refresh.
- * Consecutive rounds are guaranteed not to repeat the identical pair.
- */
+import { scenarioPair } from "./review-bank.ts";
 
+/**
+ * 17 units draw theory-generated pairs. Version 2 also rotates new scenarios
+ * for the other 28. Keep version 1 for in-flight and saved review summaries.
+ * A unit, round and version always identify the same pair.
+ */
 type Rng = () => number;
 type Form = (rng: Rng) => CheckQuestion;
 
@@ -83,7 +60,8 @@ const NATURAL_PC: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9,
 export function spellNote(fromLetter: string, letterSteps: number, targetPc: number): string {
   const letter = LETTERS[(LETTERS.indexOf(fromLetter) + letterSteps) % 7]!;
   const diff = (((targetPc - NATURAL_PC[letter]!) % 12) + 12) % 12;
-  const accidental = diff === 0 ? "" : diff === 1 ? "#" : diff === 11 ? "b" : diff === 2 ? "##" : "bb";
+  const accidental =
+    diff === 0 ? "" : diff === 1 ? "#" : diff === 11 ? "b" : diff === 2 ? "##" : "bb";
   return `${letter}${accidental}`;
 }
 
@@ -402,9 +380,17 @@ const signatureForms: Form[] = [
         ? "None"
         : `${key.accidentals} ${key.kind}${key.accidentals === 1 ? "" : "s"}`;
     const distractors = shuffle(
-      ["None", "1 sharp", "2 sharps", "1 flat", "2 flats", "3 sharps", "3 flats", "4 sharps", "4 flats"].filter(
-        (d) => d !== answer,
-      ),
+      [
+        "None",
+        "1 sharp",
+        "2 sharps",
+        "1 flat",
+        "2 flats",
+        "3 sharps",
+        "3 flats",
+        "4 sharps",
+        "4 flats",
+      ].filter((d) => d !== answer),
       rng,
     ).slice(0, 3);
     return mcq(
@@ -487,7 +473,7 @@ const minorForms: Form[] = [
     const sixth = spellNote(entry.minor, 5, (tonicPc + 8) % 12);
     return mcq(
       rng,
-      `In ${minorName(entry.minor)} (natural minor), which note is raised by a half step to make harmonic minor?`,
+      `What is the seventh note of ${entry.minor} harmonic minor?`,
       raised,
       [natural, sixth, entry.minor],
       `Harmonic minor raises the seventh degree so it pulls toward home: in ${minorName(entry.minor)}, ${natural} becomes ${raised}, one half step below the tonic.`,
@@ -502,7 +488,15 @@ const minorForms: Form[] = [
       rng,
       `The ${parallel ? "parallel" : "relative"} minor of ${majorName(key.tonic)} is…`,
       answer,
-      [other, minorName(pick(KEYS_UP_TO_2.filter((k) => k.tonic !== key.tonic), rng).tonic)],
+      [
+        other,
+        minorName(
+          pick(
+            KEYS_UP_TO_2.filter((k) => k.tonic !== key.tonic),
+            rng,
+          ).tonic,
+        ),
+      ],
       parallel
         ? "Parallel keys share the same tonic note — only the key signature changes."
         : `${majorName(key.tonic)} and ${answer} share a key signature; the relative minor's tonic sits a minor third (three semitones) below the major tonic.`,
@@ -555,7 +549,11 @@ const intervalForms: Form[] = [
   (rng) => {
     const root = pick(WHITE_ROOTS, rng);
     const semitones = pick(INTERVAL_RECALL_SET, rng);
-    const target = spellNote(root.letter, INTERVAL_NUMBER[semitones]! - 1, pitchClass(root.midi + semitones));
+    const target = spellNote(
+      root.letter,
+      INTERVAL_NUMBER[semitones]! - 1,
+      pitchClass(root.midi + semitones),
+    );
     return mcq(
       rng,
       `${root.letter} up to ${target} is a…`,
@@ -637,7 +635,11 @@ const TRIAD_STEPS: Record<TriadQualityRecall, [number, number]> = {
   Minor: [3, 7],
 };
 
-function spellTriad(root: { letter: string; midi: number }, third: number, fifth: number): string[] {
+function spellTriad(
+  root: { letter: string; midi: number },
+  third: number,
+  fifth: number,
+): string[] {
   return [
     root.letter,
     spellNote(root.letter, 2, pitchClass(root.midi + third)),
@@ -656,7 +658,9 @@ const triadForms: Form[] = [
       [third, fifth - 1], // diminished fifth
       [third, fifth + 1], // augmented fifth
     ];
-    const variants = variantSteps.filter(([t, f]) => !/##|bb/.test(spellTriad(root, t, f).join(" ")));
+    const variants = variantSteps.filter(
+      ([t, f]) => !/##|bb/.test(spellTriad(root, t, f).join(" ")),
+    );
     return mcq(
       rng,
       `Which notes spell a ${root.letter} ${quality.toLowerCase()} triad?`,
@@ -671,7 +675,12 @@ const triadForms: Form[] = [
       rng,
       `A ${quality.toLowerCase()} triad is built by stacking…`,
       quality === "Major" ? "A major 3rd, then a minor 3rd" : "A minor 3rd, then a major 3rd",
-      ["A major 3rd, then a minor 3rd", "A minor 3rd, then a major 3rd", "Two major 3rds", "Two minor 3rds"],
+      [
+        "A major 3rd, then a minor 3rd",
+        "A minor 3rd, then a major 3rd",
+        "Two major 3rds",
+        "Two minor 3rds",
+      ],
       `Stacking thirds: ${quality === "Major" ? "major (4 semitones) then minor (3)" : "minor (3 semitones) then major (4)"} — the two add up to the perfect 5th (7) either way.`,
     );
   },
@@ -910,12 +919,14 @@ export const RECALL_REGISTRY: Record<string, RecallGenerator> = {
   },
   "2-meter": {
     family: "rhythmExercise data (RHYTHMS meters)",
-    scope: "the taught meters 2/4, 3/4, 4/4 and the 6/8 grouping feel; bar patterns are the family's patterns that fill their bar",
+    scope:
+      "the taught meters 2/4, 3/4, 4/4 and the 6/8 grouping feel; bar patterns are the family's patterns that fill their bar",
     forms: meterForms,
   },
   "3-major": {
     family: "scaleExercise",
-    scope: "scaleExercise grade 3: major keys with at most 2 accidentals; step pattern and degrees 2–7",
+    scope:
+      "scaleExercise grade 3: major keys with at most 2 accidentals; step pattern and degrees 2–7",
     forms: majorScaleForms,
   },
   "3-signatures": {
@@ -930,7 +941,8 @@ export const RECALL_REGISTRY: Record<string, RecallGenerator> = {
   },
   "3-minor": {
     family: "scaleExercise (minor forms)",
-    scope: "harmonic raise for A, E, B, D, G, C minor (clean spellings); parallel/relative for keys ≤3 accidentals; melodic raise",
+    scope:
+      "harmonic raise for A, E, B, D, G, C minor (clean spellings); parallel/relative for keys ≤3 accidentals; melodic raise",
     forms: minorForms,
   },
   "4-intervals": {
@@ -945,7 +957,8 @@ export const RECALL_REGISTRY: Record<string, RecallGenerator> = {
   },
   "4-triads": {
     family: "triadExercise",
-    scope: "triadExercise(grade 4) qualities Major and Minor; augmented/diminished appear only as distractors, as the unit teaches them",
+    scope:
+      "triadExercise(grade 4) qualities Major and Minor; augmented/diminished appear only as distractors, as the unit teaches them",
     forms: triadForms,
   },
   "5-function": {
@@ -955,17 +968,20 @@ export const RECALL_REGISTRY: Record<string, RecallGenerator> = {
   },
   "5-cadences": {
     family: "cadenceExercise",
-    scope: "the unit's taught cadences: Perfect and Plagal (all four names appear as options, as in cadenceExercise)",
+    scope:
+      "the unit's taught cadences: Perfect and Plagal (all four names appear as options, as in cadenceExercise)",
     forms: cadenceForms(["Perfect (V–I)", "Plagal (IV–I)"], false),
   },
   "5-open-endings": {
     family: "cadenceExercise",
-    scope: "the unit's taught cadences: Half and Deceptive, plus key-context scenarios (keys ≤2 accidentals)",
+    scope:
+      "the unit's taught cadences: Half and Deceptive, plus key-context scenarios (keys ≤2 accidentals)",
     forms: cadenceForms(["Half (I–V)", "Deceptive (V–vi)"], true),
   },
   "7-related": {
     family: "relatedKeyExercise",
-    scope: "the family's home pool (circle positions 0–5, 10–11) and its five-key family from closelyRelatedKeys",
+    scope:
+      "the family's home pool (circle positions 0–5, 10–11) and its five-key family from closelyRelatedKeys",
     forms: relatedForms,
   },
 };
@@ -981,25 +997,33 @@ function pairFrom(generator: RecallGenerator, rng: Rng): CheckQuestion[] {
 const canonical = (pair: CheckQuestion[]) =>
   pair.map((q) => `${q.prompt} ⇒ ${q.answer}`).join(" | ");
 
-/**
- * The generated recall pair for a unit's review round, or undefined when the
- * unit has no registry entry (its authored pair serves instead). Pure in
- * (unitId, round): the same round always yields the same pair, and a round's
- * pair never repeats the previous round's pair verbatim — small families are
- * re-rolled under a salt until the pair changes.
- */
-export function generateRecallPair(unitId: string, round: number): CheckQuestion[] | undefined {
-  const generator = RECALL_REGISTRY[unitId];
-  if (!generator) return undefined;
-  let previous: string | undefined;
+export const RECALL_ROUNDS = 4096;
+// Only cache the winning salt. Recreating the pair returns fresh objects and
+// keeps historical draws stable without replaying an entire course on each render.
+const salts = new Map<string, number[]>();
+export function generateRecallPair(
+  unitId: string,
+  round: number,
+  version: 1 | 2 = 2,
+): CheckQuestion[] | undefined {
+  if (!Number.isSafeInteger(round) || round < 0) return;
+  round %= RECALL_ROUNDS;
+  const generator = Object.hasOwn(RECALL_REGISTRY, unitId) ? RECALL_REGISTRY[unitId] : undefined;
+  if (!generator) return version === 2 ? scenarioPair(unitId, round) : undefined;
+  const cache = salts.get(unitId) ?? [];
+  salts.set(unitId, cache);
+  const draw = (r: number) => pairFrom(generator, rngFor("recall", unitId, r, cache[r]!));
+  if (cache[round] !== undefined) return draw(round);
+  let previous = cache.length ? canonical(draw(cache.length - 1)) : undefined;
   let pair: CheckQuestion[] | undefined;
-  for (let r = 0; r <= round; r++) {
+  for (let r = cache.length; r <= round; r++) {
     let salt = 0;
     let candidate = pairFrom(generator, rngFor("recall", unitId, r, salt));
     while (canonical(candidate) === previous && salt < 16) {
       salt += 1;
       candidate = pairFrom(generator, rngFor("recall", unitId, r, salt));
     }
+    cache.push(salt);
     pair = candidate;
     previous = canonical(candidate);
   }

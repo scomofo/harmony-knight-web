@@ -1,5 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { playChord, playLevelUp, playMidi, playSuccess, stopTones } from "@/lib/game/audio";
+import {
+  playChord,
+  playLevelUp,
+  playMidi,
+  playProgression,
+  playSuccess,
+  stopTones,
+} from "@/lib/game/audio";
 import {
   generateCantusFirmus,
   harmonyMeterDelta,
@@ -27,6 +34,10 @@ export function DuelScreen() {
   const [sessionGrade, setSessionGrade] = useState(store.gradeLevel);
   const beginner = sessionGrade <= 1;
   const firstDuel = store.duelWins === 0;
+  const [cues, setCues] = useState(beginner);
+  const [usedCue, setUsedCue] = useState(beginner);
+  const [guided, setGuided] = useState(false);
+  const silent = store.settings.muted || store.settings.masterVolume <= 0;
   const fromMidi = 60;
   const toMidi = beginner ? 76 : 79;
   const startMeter = beginner ? 0.4 : 0.2;
@@ -76,7 +87,7 @@ export function DuelScreen() {
             previousUserNote: prevU,
             fromMidi,
             toMidi,
-          })
+          }).filter((midi) => midi > current.midi)
         : [],
     [current, prevC, prevU, fromMidi, toMidi],
   );
@@ -93,15 +104,21 @@ export function DuelScreen() {
     [current, prevC, prevU],
   );
 
-  const start = () => {
+  const start = (rematch = false) => {
     stopTones();
     closed.current = false;
     setSessionGrade(store.gradeLevel);
     const nextBeginner = store.gradeLevel <= 1;
-    const next = generateCantusFirmus(store.gradeLevel, {
-      firstDuel: store.duelWins === 0,
-      rng: sessionRng("duel", (duelIndexRef.current += 1)),
-    });
+    const showCues = nextBeginner && !rematch;
+    setCues(showCues);
+    setUsedCue(showCues);
+    setGuided(false);
+    const next = rematch
+      ? cantus
+      : generateCantusFirmus(store.gradeLevel, {
+          firstDuel: store.duelWins === 0,
+          rng: sessionRng("duel", (duelIndexRef.current += 1)),
+        });
     setCantus(next);
     setUser([]);
     setHistory([]);
@@ -115,9 +132,11 @@ export function DuelScreen() {
     setLeveled(null);
     attemptedTurn.current = -1;
     setMessage(
-      nextBeginner
-        ? "New phrase. Stay above them. Glowing keys blend."
-        : "A new cantus. Stay above it. Prefer thirds and sixths.",
+      rematch
+        ? "Same phrase. Try the line without highlighted answers."
+        : showCues
+          ? "New phrase. Stay above them. Glowing keys blend."
+          : "A new cantus. Stay above it. Prefer thirds and sixths.",
     );
     playMidi(next[0]!.midi, 0.5);
   };
@@ -138,7 +157,8 @@ export function DuelScreen() {
     if (firstAttempt) setAttemptCount((n) => n + 1);
     playChord([current.midi, midi], 0.7);
 
-    if (!result.isValid) {
+    if (!result.isValid || midi === current.midi) {
+      setGuided(true);
       const g = suggestGhostResolution({
         cantusNote: current,
         previousCantusNote: prevC,
@@ -146,14 +166,18 @@ export function DuelScreen() {
       });
       setGhost(g);
       const why =
-        result.violations.length > 0
-          ? result.violations.map(violationLabel).join(" · ")
-          : "That clashes. Try a glowing key — skip one white key for a third.";
+        midi === current.midi
+          ? "That is a unison. Choose a higher key for this exercise."
+          : result.violations.length > 0
+            ? result.violations.map(violationLabel).join(" · ")
+            : "That clashes. Try the suggested third above their note.";
       setMessage(why);
-      if (firstAttempt) store.recordDuel(false, 0);
+      if (firstAttempt) store.recordDuel(false, 0, usedCue);
       return;
     }
 
+    if (usedCue) setGuided(true);
+    setUsedCue(cues);
     const acceptedGhost = Boolean(ghost && midi === ghost.suggestedNote.midi);
     const delta = harmonyMeterDelta(result, acceptedGhost);
     const nextMeter = Math.max(0, Math.min(1, meter + delta));
@@ -178,7 +202,7 @@ export function DuelScreen() {
     setGhost(null);
     setValidCount((n) => n + Number(firstAttempt));
     setSessionPoints((p) => p + pts);
-    const judged = firstAttempt ? store.recordDuel(true, pts) : null;
+    const judged = firstAttempt ? store.recordDuel(true, pts, usedCue) : null;
     if (judged?.leveledUp) {
       playLevelUp();
       setLeveled(judged.newGrade);
@@ -229,7 +253,7 @@ export function DuelScreen() {
             </h2>
             <ul className="mt-3 space-y-2 text-sm text-[var(--color-muted)]">
               <li>They sing the lower note. You pick a higher key that blends.</li>
-              <li>Glowing keys are safe. Skip one white key for a third — the sweetest blend.</li>
+              <li>Show safe keys for help, or try a third or a sixth on your own.</li>
               <li>No clock. If you clash, a ghost will show a good choice. Tap it.</li>
             </ul>
             <Button className="mt-4" onClick={() => store.markDuelIntroSeen()}>
@@ -238,9 +262,7 @@ export function DuelScreen() {
           </div>
         ) : (
           <p className="text-sm text-[var(--color-muted)] text-pretty">
-            {beginner
-              ? "Stay above their note. Glowing keys blend. There is no clock."
-              : "First Species against the Discord Sentinel. Wait-mode — there is no clock. Stay above the cantus."}
+            Stay above their note. Practise one note against each bass note, with no clock.
           </p>
         )}
         <HarmonyMeter value={meter} />
@@ -250,7 +272,13 @@ export function DuelScreen() {
             {current ? ` · they sing ${noteName(current.midi)}` : ""}
           </p>
           {current ? (
-            <Staff midi={current.midi} confidence={0.55} revealName ghost={Boolean(ghost)} />
+            <Staff
+              midi={current.midi}
+              confidence={0.55}
+              revealName
+              ghost={Boolean(ghost)}
+              silent={silent}
+            />
           ) : (
             <p className="py-8 text-center text-sm text-[var(--color-muted)]">Phrase complete.</p>
           )}
@@ -267,7 +295,7 @@ export function DuelScreen() {
                 Place {noteName(ghost.suggestedNote.midi)}
               </Button>
             </div>
-          ) : beginner && hint && current ? (
+          ) : cues && hint && current ? (
             <p className="mt-2 text-sm text-[var(--color-muted)]">
               Hint: {noteName(hint.suggestedNote.midi)} glows strongest.
             </p>
@@ -295,16 +323,25 @@ export function DuelScreen() {
           onPlay={playMove}
           highlighted={highlight}
           disabled={complete}
-          safeMidis={safe}
-          hintMidi={ghost?.suggestedNote.midi ?? hint?.suggestedNote.midi ?? null}
-          dimUnsafe={beginner}
+          safeMidis={cues ? safe : []}
+          hintMidi={ghost?.suggestedNote.midi ?? (cues ? hint?.suggestedNote.midi : null) ?? null}
+          dimUnsafe={cues}
         />
         <p className="text-sm text-[var(--color-muted)]">
-          First tries count toward accuracy and grade progress. Corrections help finish the phrase
-          without extra answer points.
+          Only first tries without highlighted answers count toward the grade. Guided practice still
+          earns points. Corrections help finish the phrase.
         </p>
         <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" onClick={start}>
+          <Button
+            variant="outline"
+            onClick={() => {
+              if (!cues) setUsedCue(true);
+              setCues(!cues);
+            }}
+          >
+            {cues ? "Hide safe keys" : "Show safe keys"}
+          </Button>
+          <Button variant="secondary" onClick={() => start()}>
             New phrase
           </Button>
           {current ? (
@@ -339,9 +376,11 @@ export function DuelScreen() {
           title={
             user.length < cantus.length
               ? "Duel ended"
-              : meter >= winAt
-                ? "Duel won"
-                : "Phrase complete"
+              : guided
+                ? "Completed with guidance"
+                : meter >= winAt
+                  ? "Duel won"
+                  : "Phrase complete"
           }
           correct={validCount}
           total={attemptCount}
@@ -350,7 +389,41 @@ export function DuelScreen() {
           streak={store.currentStreak}
           leveledUp={leveled != null}
           newGrade={leveled ?? undefined}
-          onAgain={start}
+          details={
+            user.length === cantus.length ? (
+              <>
+                <p>
+                  {meter >= winAt ? "Phrase bonus +40 included." : "Phrase complete."}{" "}
+                  {guided
+                    ? "Try the same bass line without highlighted answers."
+                    : "You chose every upper note independently."}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="secondary"
+                    disabled={silent}
+                    onClick={() => {
+                      stopTones();
+                      playProgression(
+                        history.map((pair) => [pair.cantusNote.midi, pair.userNote.midi]),
+                        0.75,
+                        0.7,
+                      );
+                    }}
+                  >
+                    Hear both voices
+                  </Button>
+                  <Button variant="ghost" onClick={stopTones}>
+                    Stop sound
+                  </Button>
+                  <Button variant="outline" onClick={() => start(true)}>
+                    Rematch without hints
+                  </Button>
+                </div>
+              </>
+            ) : null
+          }
+          onAgain={() => start()}
         />
       ) : null}
     </GameShell>

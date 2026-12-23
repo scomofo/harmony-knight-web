@@ -4,6 +4,7 @@ import {
   figureNoteColor,
   figureNoteShape,
   noteName,
+  octaveOf,
   staffStepsFromC4,
 } from "@/lib/game/music";
 import { FigureNoteGlyph } from "./figurenote";
@@ -15,6 +16,7 @@ type StaffProps = {
   confidence: number;
   revealName?: boolean;
   ghost?: boolean;
+  silent?: boolean;
   width?: number;
   height?: number;
   /** "auto" draws notes below middle C on a bass staff. */
@@ -31,6 +33,7 @@ export function Staff({
   confidence,
   revealName = false,
   ghost = false,
+  silent = false,
   width = 280,
   height = 168,
   clef = "auto",
@@ -68,9 +71,16 @@ export function Staff({
     <div className="relative flex flex-col items-center">
       <button
         type="button"
+        disabled={silent}
         onClick={() => playMidi(midi)}
         className="rounded-[var(--radius-md)] transition-transform duration-[var(--motion-quick)] active:scale-[0.99]"
-        aria-label={revealName ? `Play ${noteName(midi)}` : "Play this note"}
+        aria-label={
+          silent
+            ? "Note with sound muted"
+            : revealName
+              ? `Play ${noteName(midi)}`
+              : "Play this note"
+        }
       >
         <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
           {staffOpacity > 0.02
@@ -185,7 +195,12 @@ export function Staff({
         </p>
       ) : (
         <p className="mt-1 text-sm text-[var(--color-muted)]">
-          {colorAmount > 0.6 ? "Tap the note to hear it" : "Tap the note · then name it"}
+          {colorAmount > 0.6 ? `Octave ${octaveOf(midi)} · ` : ""}
+          {silent
+            ? "Sound is off"
+            : colorAmount > 0.6
+              ? "Tap the note to hear it"
+              : "Tap the note · then name it"}
         </p>
       )}
     </div>

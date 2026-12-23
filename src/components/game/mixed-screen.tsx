@@ -1,8 +1,9 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { topicPlainName, topicWeights } from "@/lib/game/adapt";
 import {
   createMixedSession,
+  courseStudies,
   mixedStudiesFor,
   selectBoost,
   type MixedBoost,
@@ -16,29 +17,32 @@ import { QuizScreen } from "./quiz-screen";
 import { GameShell } from "./shell";
 
 /**
- * Mixed practice — one endless session dealing from every study the
- * learner has unlocked (generated-practice Phase 3). The session is
- * created once per visit from (grade, day): a refresh replays the same
- * mix from the top, and the pool is whatever `studiesFor` had unlocked
- * when the visit began. Below two unlocked studies there is no mix —
- * the screen says exactly that, and names what is unlocked so far.
- *
- * Adaptivity Phase 1: the weights are computed once, from the mastery
- * records as they stand when the visit begins, and frozen into the
- * session alongside it — answers given during the session never
- * re-weight it mid-flight. When a weight is actually raised, the intro
- * says so in one plain line naming the topic; at neutral there is no
- * line and the session is the unweighted one.
+ * Capture eligible studies and mastery at the start of each round. A restart
+ * uses the latest practice results, with a fresh deterministic draw index.
  */
 export function MixedScreen() {
+  const [round, setRound] = useState(0);
+  return <MixedRound key={round} round={round} restart={() => setRound((r) => r + 1)} />;
+}
+
+function MixedRound({ round, restart }: { round: number; restart: () => void }) {
   const grade = useGameStore((s) => s.gradeLevel);
+  const progress = useGameStore((s) => s.unitProgress);
   const mastery = useGameStore((s) => s.mastery);
   const setupRef = useRef<{ session: MixedSession | null; boost: MixedBoost | null } | undefined>(
     undefined,
   );
   if (setupRef.current === undefined) {
     const weights = topicWeights(mastery);
-    const session = createMixedSession({ grade, weights }, { day: todayKey(), sessionIndex: 0 });
+    const session = createMixedSession(
+      {
+        grade,
+        weights,
+        completedStudies: courseStudies(progress),
+        scaleMiss: useGameStore.getState().journey.scaleMiss,
+      },
+      { day: todayKey(), sessionIndex: round },
+    );
     setupRef.current = {
       session,
       boost: session ? selectBoost(session.studies, weights) : null,
@@ -61,12 +65,16 @@ export function MixedScreen() {
               {unlocked.length === 1 ? (
                 <>
                   {" "}
-                  So far that is just <strong>{unlocked[0]!.label}</strong> — and one study is
-                  not a mix. Your next study unlocks as your grade rises, and this room opens
-                  the moment two are yours.
+                  So far that is just <strong>{unlocked[0]!.label}</strong> — and one study is not a
+                  mix. Complete a rhythm lesson for unranked practice or unlock another study by
+                  raising your grade.
                 </>
               ) : (
-                <> Your next study unlocks as your grade rises, and this room opens the moment two are yours.</>
+                <>
+                  {" "}
+                  Your next study unlocks as your grade rises, and this room opens the moment two
+                  are yours.
+                </>
               )}
             </p>
             <Button asChild className="mt-5" variant="secondary">
@@ -84,8 +92,9 @@ export function MixedScreen() {
       topicId={(ex) => String(ex.metadata?.topicId ?? "sensory")}
       make={() => session.next().exercise}
       endless
+      onRestart={restart}
       intro={
-        "Every study you have unlocked, shuffled into one session. No finish line — end whenever you are done." +
+        "Your studies, shuffled into one session. Exercises above your grade are unranked. End whenever you are done." +
         (boost
           ? ` More ${topicPlainName(boost.topicId)} this session — they've been shaky lately.`
           : "")

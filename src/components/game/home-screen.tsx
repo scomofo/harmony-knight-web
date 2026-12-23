@@ -1,4 +1,9 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { planDaily, prioritisedReviews } from "@/lib/game/daily";
+import { goals, type Goal } from "@/lib/game/journey";
+import { courseStudies, mixedStudiesFor } from "@/lib/game/mixed-session";
+import { DailySession } from "./daily-session";
+import { MyMusic } from "./my-music";
 import { Link } from "@tanstack/react-router";
 import {
   ArrowRight,
@@ -14,8 +19,8 @@ import {
 import { playSuccess } from "@/lib/game/audio";
 import { levelFor, studiesFor, type AppRoute } from "@/lib/game/curriculum";
 import { COURSE_UNITS, unitsForLevel } from "@/lib/game/course";
-import { activityForUnit } from "@/lib/game/activity-catalog";
-import { courseComplete, dueUnits, nextUnit, weekDays } from "@/lib/game/learning";
+
+import { courseComplete, nextUnit, weekDays } from "@/lib/game/learning";
 import { gradeProgress, questRoute, useGameStore } from "@/lib/game/store";
 import { Button } from "@/components/ui/button";
 import { KnightBadges } from "./badges";
@@ -26,12 +31,38 @@ import { cn } from "@/lib/utils";
 
 export function HomeScreen() {
   const progress = useGameStore();
-  const next = nextUnit(progress.unitProgress, progress.activeUnitId);
+  const [now, setNow] = useState(() => new Date());
+  const [choice, setChoice] = useState("");
+  useEffect(() => {
+    const tick = () => setNow(new Date());
+    const timer = setInterval(tick, 30000);
+    window.addEventListener("focus", tick);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", tick);
+    };
+  }, []);
+  const j = progress.journey;
+  const lessons = progress.unitProgress;
+  const unfinished = COURSE_UNITS.find((u) => lessons[u.id] && lessons[u.id]!.step < 4);
+  const active =
+    progress.activeUnitId && lessons[progress.activeUnitId]?.step !== 4
+      ? progress.activeUnitId
+      : (unfinished?.id ?? progress.activeUnitId);
+  const next = nextUnit(lessons, active);
+  const daily = planDaily(progress, now);
+  const due = prioritisedReviews(progress, now);
+  const review = due.find((u) => u.id === choice) ?? due[0];
+  const ready = Object.values(lessons)
+    .flatMap((u) => (u.nextReviewAt && u.step === 4 ? [u.nextReviewAt] : []))
+    .sort()[0];
+  const mixed =
+    mixedStudiesFor({ grade: progress.gradeLevel, completedStudies: courseStudies(lessons) })
+      .length >= 2;
   const courseDone = courseComplete(progress.unitProgress);
-  const due = dueUnits(progress.unitProgress);
-  const dueActivity = due[0] ? activityForUnit(due[0].id) : undefined;
+
   const completed = COURSE_UNITS.filter((u) => progress.unitProgress[u.id]?.completedAt).length;
-  const days = weekDays();
+  const days = weekDays(now);
   const weekCount = days.filter((d) => progress.learningDays.includes(d.key)).length;
   const trial = gradeProgress(progress);
   const grade = levelFor(progress.gradeLevel);
@@ -43,6 +74,92 @@ export function HomeScreen() {
   const returning = Date.now() - new Date(progress.lastActiveAt).getTime() >= 48 * 36e5;
   const chapter = next ? unitsForLevel(next.level) : [];
 
+  const lessonCard = next ? (
+    <section
+      aria-label="Your next lesson"
+      className={cn(
+        "rounded-[var(--radius-xl)] p-5 sm:p-6",
+        resume || !daily
+          ? "bg-[var(--color-parchment)] text-[var(--color-ink)]"
+          : "border border-[var(--color-border)]",
+      )}
+    >
+      <p className="text-sm">
+        {resume ? "Continue where you paused" : "Your next small step"} · about {next.minutes} min
+      </p>
+      <h2 className="mt-2 font-[var(--font-display)] text-3xl leading-tight tracking-[-0.03em]">
+        {next.title}
+      </h2>
+      <p className="mt-3 text-base leading-relaxed">{next.goal}</p>
+      <p className="mt-3 text-sm opacity-75">
+        Chapter {next.level + 1} · {levelFor(next.level).subtitle}
+        {resume
+          ? ` · ${["Learn", "Try it", "Recall 1 of 2", "Recall 2 of 2"][progress.unitProgress[next.id]!.step]}`
+          : ""}
+      </p>
+
+      <Button
+        asChild
+        size="lg"
+        className={cn(
+          "mt-4 w-full sm:w-auto",
+          (resume || !daily) && "bg-[var(--color-ink)] text-[var(--color-parchment)]",
+        )}
+      >
+        <Link to="/lesson/$level" params={{ level: String(next.level) }} search={{ unit: next.id }}>
+          {resume
+            ? lessons[next.id]?.reviewing
+              ? "Continue recall"
+              : "Continue lesson"
+            : completed === 0
+              ? "Start my first lesson"
+              : "Start this lesson"}
+          <ArrowRight className="size-4" />
+        </Link>
+      </Button>
+    </section>
+  ) : courseDone ? (
+    <section
+      aria-label="Course complete"
+      className="rounded-[var(--radius-xl)] border border-[var(--color-harmony)] bg-[var(--color-ink-2)] p-5 sm:p-6"
+    >
+      <p className="text-sm text-[var(--color-harmony)]">
+        All {COURSE_UNITS.length} lessons complete
+      </p>
+      <h2 className="mt-2 font-[var(--font-display)] text-3xl leading-tight tracking-[-0.03em]">
+        You finished the learning path.
+      </h2>
+      <p className="mt-3 text-base leading-relaxed text-[var(--color-muted)]">
+        Mix the skills you learned, or turn a saved tune into a new variation.
+      </p>
+      <div className="mt-5 flex flex-wrap gap-3">
+        <Button asChild size="lg">
+          <Link to="/practice" search={{ mode: undefined }}>
+            Practise your notes
+            <ArrowRight className="size-4" />
+          </Link>
+        </Button>
+        <Button asChild size="lg" variant="secondary">
+          <Link to="/curriculum">Revisit the learning path</Link>
+        </Button>
+        {mixed ? (
+          <Button asChild size="lg" variant="secondary">
+            <Link to="/mixed">Mixed practice session</Link>
+          </Button>
+        ) : null}
+      </div>
+    </section>
+  ) : (
+    <section className="rounded-[var(--radius-xl)] border border-[var(--color-harmony)] bg-[var(--color-ink-2)] p-5">
+      <h2 className="font-[var(--font-display)] text-2xl">Every lesson explored.</h2>
+      <p className="mt-2 text-base text-[var(--color-muted)]">
+        Revisit a practical task, refresh an idea, or develop your own musical sketch.
+      </p>
+      <Button asChild className="mt-4">
+        <Link to="/curriculum">Explore the learning path</Link>
+      </Button>
+    </section>
+  );
   return (
     <div
       className={cn(
@@ -51,7 +168,7 @@ export function HomeScreen() {
         progress.settings.reducedMotion && "reduce-motion",
       )}
     >
-      <main className="mx-auto max-w-3xl space-y-7 px-4 py-6 pb-16">
+      <main className="mx-auto max-w-3xl space-y-4 px-4 py-4 pb-16">
         <header className="flex items-center justify-between gap-3">
           <Link to="/" className="flex items-center gap-3">
             <KnightCrest size={40} />
@@ -66,120 +183,118 @@ export function HomeScreen() {
           </Link>
         </header>
 
-        <section aria-labelledby="welcome-title">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm text-[var(--color-harmony)]">Your music practice, at your pace</p>
-            <button
-              type="button"
-              aria-pressed={focus}
-              onClick={() => progress.patchSettings({ focusMode: !focus })}
-              className="inline-flex min-h-11 items-center gap-2 rounded-full border border-[var(--color-border-strong)] px-4 text-sm"
-            >
-              <Headphones className="size-4" />
-              Focus mode {focus ? "on" : "off"}
-            </button>
-          </div>
-          <h1
-            id="welcome-title"
-            className="mt-3 font-[var(--font-display)] text-4xl leading-tight tracking-[-0.03em]"
-          >
-            {returning
-              ? "Welcome back. Start small."
-              : completed === 0
-                ? "Make sense of music."
-                : "One idea. A little more music."}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="font-[var(--font-display)] text-3xl">
+            {returning ? "Welcome back" : "Today"}
           </h1>
-          <p className="mt-3 text-base leading-relaxed text-[var(--color-muted)]">
-            {returning
-              ? "Your progress is right here. Pick up where you left off, or warm up with a familiar idea."
-              : "Learn a little, try it, then recall it. One lesson is enough for today."}
-          </p>
-        </section>
-
-        {next ? (
-          <section
-            aria-label="Your next lesson"
-            className="rounded-[var(--radius-xl)] bg-[var(--color-parchment)] p-5 text-[var(--color-ink)] sm:p-6"
-          >
-            <p className="text-sm">
-              {resume ? "Continue where you paused" : "Your next small step"} · about {next.minutes}{" "}
-              min
-            </p>
-            <h2 className="mt-2 font-[var(--font-display)] text-3xl leading-tight tracking-[-0.03em]">
-              {next.title}
-            </h2>
-            <p className="mt-3 text-base leading-relaxed">{next.goal}</p>
-            <p className="mt-3 text-sm opacity-75">
-              Chapter {next.level + 1} · {levelFor(next.level).subtitle}
-              {resume
-                ? ` · ${["Learn", "Try it", "Recall 1 of 2", "Recall 2 of 2"][progress.unitProgress[next.id]!.step]}`
-                : ""}
-            </p>
-            <p className="mt-3 text-sm leading-relaxed opacity-75">
-              {levelFor(next.level).chapterIntro}
-            </p>
-            <Button
-              asChild
-              size="lg"
-              className="mt-5 w-full bg-[var(--color-ink)] text-[var(--color-parchment)] sm:w-auto"
+          <label className="text-sm">
+            {daily && j.daily?.day === daily.day ? "Next goal" : "Goal"}{" "}
+            <select
+              aria-label="Practice goal"
+              className="min-h-11 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-ink-2)] px-2"
+              value={j.goal}
+              onChange={(e) => progress.chooseGoal(e.target.value as Goal)}
             >
+              {Object.entries(goals).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {resume ? lessonCard : null}
+        {daily ? <DailySession key={daily.day} daily={daily} /> : null}
+        {review ? (
+          <section
+            aria-label="Ready to revisit"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--color-border-strong)] p-4"
+          >
+            <div className="min-w-0">
+              <p className="text-sm text-[var(--color-harmony)]">
+                Ready to revisit · practical task and two questions
+              </p>
+              <h2 className="mt-1 text-lg">{review.title}</h2>
+              {due.length > 1 ? (
+                <label className="block text-sm">
+                  Choose another
+                  <select
+                    className="block min-h-11 w-full max-w-60 rounded border border-[var(--color-border)] bg-[var(--color-ink-2)] p-2"
+                    value={review.id}
+                    onChange={(e) => setChoice(e.target.value)}
+                  >
+                    {due.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+            </div>
+            <Button asChild variant="secondary">
+              <Link
+                to="/lesson/$level"
+                params={{ level: String(review.level) }}
+                search={{ unit: review.id }}
+                onClick={() => progress.revisitUnit(review.id, true)}
+              >
+                Recall this idea <ArrowRight />
+              </Link>
+            </Button>
+          </section>
+        ) : ready ? (
+          <p className="text-sm text-[var(--color-muted)]">
+            Next full review ·{" "}
+            {new Date(ready).toLocaleString(undefined, {
+              month: "short",
+              day: "numeric",
+              hour: "numeric",
+              minute: "2-digit",
+            })}
+          </p>
+        ) : null}
+        {!daily && !resume ? lessonCard : null}
+        <nav aria-label="Shortcuts" className="flex flex-wrap gap-2 max-sm:*:px-2">
+          <Button asChild variant="outline">
+            <Link to="/curriculum">
+              <Map className="hidden sm:block" />
+              Learning path
+            </Link>
+          </Button>
+          <Button asChild variant="outline">
+            <Link to="/practice" search={{ mode: undefined }}>
+              Read notes
+            </Link>
+          </Button>
+          {next && !resume && daily ? (
+            <Button asChild variant="outline">
               <Link
                 to="/lesson/$level"
                 params={{ level: String(next.level) }}
                 search={{ unit: next.id }}
               >
-                {resume
-                  ? "Continue lesson"
-                  : completed === 0
-                    ? "Start my first lesson"
-                    : "Start this lesson"}
-                <ArrowRight className="size-4" />
+                Next lesson
               </Link>
             </Button>
-          </section>
-        ) : courseDone ? (
-          <section
-            aria-label="Course complete"
-            className="rounded-[var(--radius-xl)] border border-[var(--color-harmony)] bg-[var(--color-ink-2)] p-5 sm:p-6"
-          >
-            <p className="text-sm text-[var(--color-harmony)]">
-              All {COURSE_UNITS.length} lessons complete
-            </p>
-            <h2 className="mt-2 font-[var(--font-display)] text-3xl leading-tight tracking-[-0.03em]">
-              You finished the learning path.
-            </h2>
-            <p className="mt-3 text-base leading-relaxed text-[var(--color-muted)]">
-              From your first note to your own ideas, every lesson is done. What keeps it yours is
-              using it: a short recall when a lesson comes due, or a few notes of practice. Due
-              recalls appear right here — and there is no streak to lose.
-            </p>
-            <div className="mt-5 flex flex-wrap gap-3">
-              <Button asChild size="lg">
-                <Link to="/practice" search={{ mode: undefined }}>
-                  Practise your notes
-                  <ArrowRight className="size-4" />
-                </Link>
-              </Button>
-              <Button asChild size="lg" variant="secondary">
-                <Link to="/curriculum">Revisit the learning path</Link>
-              </Button>
-              <Button asChild size="lg" variant="secondary">
-                <Link to="/mixed">Mixed practice session</Link>
-              </Button>
-            </div>
-          </section>
-        ) : (
-          <section className="rounded-[var(--radius-xl)] border border-[var(--color-harmony)] bg-[var(--color-ink-2)] p-5">
-            <h2 className="font-[var(--font-display)] text-2xl">Every lesson explored.</h2>
-            <p className="mt-2 text-base text-[var(--color-muted)]">
-              Revisit a practical task, refresh an idea, or develop your own musical sketch.
-            </p>
-            <Button asChild className="mt-4">
-              <Link to="/curriculum">Explore the learning path</Link>
+          ) : j.goal === "write" ? (
+            <Button variant="outline" asChild>
+              <Link to="/create/$chapter" params={{ chapter: "1" }}>
+                Write a tune
+              </Link>
             </Button>
-          </section>
-        )}
-
+          ) : mixed ? (
+            <Button variant="outline" asChild>
+              <Link to="/mixed">Mix skills</Link>
+            </Button>
+          ) : (
+            <Button variant="outline" asChild>
+              <Link to="/sensory">Listen</Link>
+            </Button>
+          )}
+        </nav>
+        <MyMusic />
+        {daily && !resume ? lessonCard : null}
         <section
           aria-labelledby="progress-title"
           className="rounded-[var(--radius-xl)] border border-[var(--color-border)] p-5"
@@ -222,6 +337,13 @@ export function HomeScreen() {
               );
             })}
           </div>
+          <p className="mt-3 text-sm" aria-label="Practice days this week">
+            Practice days ·{" "}
+            {days
+              .filter((day) => j.days.includes(day.key))
+              .map((day) => day.label)
+              .join(" · ") || "Try a check or save a piece"}
+          </p>
           <p className="mt-4 text-sm text-[var(--color-muted)]">
             {weekCount
               ? `${weekCount} learning ${weekCount === 1 ? "day" : "days"} this week.`
@@ -229,32 +351,6 @@ export function HomeScreen() {
             There is no streak to lose.
           </p>
         </section>
-
-        {due[0] ? (
-          <section className="rounded-[var(--radius-xl)] border border-[var(--color-border)] bg-[var(--color-ink-2)] p-5">
-            <p className="text-sm text-[var(--color-harmony)]">Keep an idea familiar · untimed</p>
-            <h2 className="mt-2 font-[var(--font-display)] text-2xl">{due[0].title}</h2>
-            <p className="mt-2 text-base text-[var(--color-muted)]">
-              {dueActivity
-                ? "One fresh practical task and two recall questions."
-                : "Two recall questions."}{" "}
-              {due.length > 1
-                ? `${due.length} lessons are ready to revisit; choose just one.`
-                : "This lesson is ready to revisit."}
-            </p>
-            <Button asChild variant="secondary" className="mt-4">
-              <Link
-                to="/lesson/$level"
-                params={{ level: String(due[0].level) }}
-                search={{ unit: due[0].id }}
-                onClick={() => progress.revisitUnit(due[0]!.id, true)}
-              >
-                Recall this idea
-                <ArrowRight className="size-4" />
-              </Link>
-            </Button>
-          </section>
-        ) : null}
 
         <section>
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -330,7 +426,73 @@ export function HomeScreen() {
           />
         </nav>
 
-        <KnightBadges />
+        <button
+          type="button"
+          aria-pressed={focus}
+          onClick={() => progress.patchSettings({ focusMode: !focus })}
+          className="inline-flex min-h-11 items-center gap-2 rounded-full border border-[var(--color-border-strong)] px-4 text-sm"
+        >
+          <Headphones className="size-4" />
+          Focus mode {focus ? "on" : "off"}
+        </button>
+        <details
+          key={"skills" + focus}
+          open={!focus}
+          className="space-y-4 rounded-[var(--radius-xl)] border border-[var(--color-border)] p-5"
+        >
+          <summary className="cursor-pointer">Practice insights and achievements</summary>
+          <p className="text-sm text-[var(--color-muted)]">
+            Stored on this device since this feature was added. Playback can confirm that a clip
+            finished. It cannot tell whether you heard it.
+          </p>
+          <ul className="space-y-2 text-sm">
+            <li>
+              {j.heardCorrect} of {j.heard} independent listening checks correct on the first try
+            </li>
+            <li>
+              {j.quiet} listening checks without full playback · {j.guided} guided attempts across
+              activities and drills
+            </li>
+            <li>
+              {j.recalled} of {j.reviews} scheduled reviews recalled without help
+            </li>
+            <li>
+              {j.sessions} short sessions finished · {j.transferCorrect} of {j.transferAttempts}{" "}
+              independent new examples correct
+            </li>
+            <li>
+              Pitch direction · {j.earCorrect} of {j.earExamples} new sound pairs correct ·{" "}
+              {j.visualExamples} visual attempts
+            </li>
+            {j.delayedPitch ? (
+              <li>
+                First return pair · day +{j.delayedPitch.day} ·{" "}
+                {j.delayedPitch.mode === "visual"
+                  ? "visual practice"
+                  : j.delayedPitch.correct
+                    ? "correct by ear"
+                    : "try another pair"}
+              </li>
+            ) : null}
+            {j.firstReturn ? (
+              <li>First new check after starting Pitch · day +{j.firstReturn}</li>
+            ) : null}
+          </ul>
+          {j.earCorrect >= 3 || j.recalled > 0 || progress.creations.length > 0 ? (
+            <div className="space-y-1 text-sm text-[var(--color-harmony)]">
+              {j.earCorrect >= 3 ? (
+                <p>✓ You identified the direction of three new sound pairs by ear.</p>
+              ) : null}
+              {j.recalled > 0 ? (
+                <p>✓ You recalled a lesson after a break without using help.</p>
+              ) : null}
+              {progress.creations.length > 0 ? (
+                <p>✓ You saved music you can replay and change.</p>
+              ) : null}
+            </div>
+          ) : null}
+          <KnightBadges />
+        </details>
 
         <details
           key={String(focus)}
@@ -342,8 +504,8 @@ export function HomeScreen() {
           </summary>
           <div className="mt-5 space-y-6">
             <p className="text-sm text-[var(--color-muted)]">
-              Lesson progress and game grades are separate. Explore any lesson; drills unlock
-              through the game’s skill trials.
+              Complete lessons to try related drills. Game grades advance separately through skill
+              trials.
             </p>
             <NoteReviewCard />
             <div className="grid gap-3 sm:grid-cols-2">
@@ -369,6 +531,22 @@ export function HomeScreen() {
                   ? "All game grades unlocked."
                   : `${trial.answered}/${trial.needed} recent answers · ${Math.round(trial.neededAccuracy * 100)}% accuracy to advance.`}
               </p>
+              {trial.missingTopics.length ? (
+                <p className="mt-2 text-sm">
+                  Still to practise ·{" "}
+                  {trial.missingTopics
+                    .map(
+                      (id) =>
+                        ({
+                          "new-notes": "new staff notes",
+                          "bass-f": "bass F",
+                          "rhythm-naming": "rhythm names",
+                          "rhythm-tapping": "beat tapping",
+                        })[id] ?? id,
+                    )
+                    .join(", ")}
+                </p>
+              ) : null}
               <Link
                 to={grade.route}
                 className="inline-flex min-h-11 items-center text-[var(--color-harmony)]"
@@ -382,9 +560,11 @@ export function HomeScreen() {
                   <Link to={s.to}>{s.label}</Link>
                 </Button>
               ))}
-              <Button variant="outline" asChild>
-                <Link to="/mixed">Mixed practice</Link>
-              </Button>
+              {mixed ? (
+                <Button variant="outline" asChild>
+                  <Link to="/mixed">Mixed practice</Link>
+                </Button>
+              ) : null}
             </div>
             <div>
               <h3 className="font-medium">Optional daily challenges</h3>

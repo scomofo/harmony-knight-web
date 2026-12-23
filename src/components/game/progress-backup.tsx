@@ -9,18 +9,53 @@ import {
   type ProgressBackup,
 } from "@/lib/game/progress-backup";
 import { setMasterGain, stopTones } from "@/lib/game/audio";
+import { useProtectedSave } from "@/lib/game/save-storage";
 
-export function downloadBackup(text: string, name = "harmony-knight-progress") {
+function downloadBackup(text: string, name = "harmony-knight-progress") {
   const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
   const a = document.createElement("a");
   a.href = url;
   a.download = `${name}-${new Date().toISOString().slice(0, 10)}.json`;
   document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  try {
+    a.click();
+  } finally {
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 }
+
+export function OriginalSaveDownload() {
+  const raw = useProtectedSave();
+  const [error, setError] = useState(false);
+  if (raw === null) return null;
+  return (
+    <div className="mt-2">
+      <p>
+        Keep the original file for recovery before you reset or import. A regular backup only
+        includes this tab’s progress.
+      </p>
+      <Button
+        className="mt-2"
+        variant="outline"
+        onClick={() => {
+          try {
+            downloadBackup(raw, "harmony-knight-original-save");
+            setError(false);
+          } catch {
+            setError(true);
+          }
+        }}
+      >
+        Download original browser save
+      </Button>
+      {error && <p role="alert">Download failed. Your original save is still in this browser.</p>}
+    </div>
+  );
+}
+
 export function ProgressBackupPanel() {
+  const hasOriginal = useProtectedSave((raw) => raw !== null);
   const [pending, setPending] = useState<ProgressBackup | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -83,8 +118,9 @@ export function ProgressBackupPanel() {
             lessons, {summary.pieces} saved pieces and {summary.points} harmony points.
           </p>
           <p className="text-sm">
-            Confirm to replace current progress. A backup of the current progress will download
-            first.
+            {hasOriginal
+              ? "This replaces the unreadable original. Download it above before you continue. A backup of this tab’s progress will also download."
+              : "Confirm to replace current progress. A backup of the current progress will download first."}
           </p>
           <div className="flex flex-wrap gap-3">
             <Button

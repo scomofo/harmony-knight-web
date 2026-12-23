@@ -1,4 +1,4 @@
-import { evaluateActivity, type ActivityTask } from "./activities.ts";
+import { evaluateActivity, taskNoteName, type ActivityTask } from "./activities.ts";
 
 export type HintFocus = { row: number; index?: number; midi?: number };
 export function activityHint(
@@ -6,6 +6,18 @@ export function activityHint(
   draft: number[][],
   level: number,
 ): { text: string; focus: HintFocus[] } {
+  if (level < 2 && task.kind === "voice" && task.rule === "exact") {
+    return {
+      focus: [],
+      text: task.staffTargets
+        ? "Count lines from the bottom. The treble clef curls around G4. The bass clef dots surround F3."
+        : task.transformation
+          ? "Trace the reference one interval at a time. Check both distance and direction."
+          : "Check the starting pitch and octave. Count the distance to the next note in half steps.",
+    };
+  }
+  if (level < 2 && task.kind === "voice" && task.rule === "dorian")
+    return { text: task.hint, focus: [] };
   if (level < 2)
     return {
       focus: [],
@@ -29,12 +41,21 @@ export function activityHint(
       );
       if (index >= 0)
         return {
-          text: `${task.rows[row]}, ${task.labels[index]}: ${task.solution[row]!.includes(index) ? "add an attack" : "let the existing sound continue without a new attack"}.`,
+          text: `${task.rows[row]}, ${task.labels[index]}: ${
+            task.solution[row]!.includes(index)
+              ? task.subdivisionPulse
+                ? "add an accent"
+                : "add an attack"
+              : task.subdivisionPulse
+                ? "leave this subdivision quiet"
+                : "remove the attack here"
+          }.`,
           focus: [{ row, index }],
         };
     }
   }
   if (task.kind === "chord") {
+    if (task.openSpacing) return { text: task.hint, focus: [] };
     const extra = draft[0]?.find((n) => !task.solution[0]!.includes(n));
     const missing = task.solution[0]!.find((n) => !draft[0]?.includes(n));
     const name = (n: number) => task.choices.find((c) => c.midi === n)?.label ?? String(n);
@@ -61,7 +82,10 @@ export function activityHint(
         ? draft[0]!.findIndex((n, i) => n !== task.solution[0]![i])
         : -1;
     return {
-      text: feedback.message,
+      text:
+        task.rule === "exact" && index >= 0
+          ? `Position ${index + 1} needs ${taskNoteName(task, task.solution[0]![index]!)}. Check how that fits the pattern.`
+          : feedback.message,
       focus:
         index >= 0 ? [{ row: 0, index }] : task.positions.map((_, index) => ({ row: 0, index })),
     };

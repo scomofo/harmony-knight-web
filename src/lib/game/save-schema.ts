@@ -1,14 +1,18 @@
 import { z } from "zod";
-import { unitById } from "./course.ts";
+import { unitById, type CourseUnit } from "./course.ts";
 import { activityForUnit } from "./activity-catalog.ts";
 import { reviewActivity } from "./practical-review.ts";
 import { evaluateActivity, type ActivityProgress, type LessonActivity } from "./activities.ts";
 import { validCreation } from "./creations.ts";
-import { servedChecks } from "./learning.ts";
+import { servedChecks, type UnitProgress } from "./learning.ts";
+import { generateRecallPair, RECALL_ROUNDS } from "./recall-gen.ts";
+import { journeySchema } from "./journey.ts";
 import { limitNoteInterval } from "./sr.ts";
 import type { GameSave } from "./store.ts";
 
 const count = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+const generatorVersion = z.union([z.literal(1), z.literal(2)]);
+const draw = z.number().int().min(0).lt(RECALL_ROUNDS);
 export const saveDate = z.string().datetime({ offset: true });
 const fraction = z.number().min(0).max(1);
 const grade = z.number().int().min(0).max(10);
@@ -20,6 +24,7 @@ const task = z.object({
   firstCorrect: z.boolean().nullable(),
   assisted: z.boolean(),
   solved: z.boolean(),
+  listeningMode: z.enum(["silent", "played"]).optional(),
   feedback: z.object({ correct: z.boolean(), message: z.string().max(4000) }).optional(),
   hintLevel: z.number().int().min(0).max(3).optional(),
   beforeCorrection: rows.optional(),
@@ -34,6 +39,7 @@ const creation = z.object({
   savedId: id.optional(),
 });
 const schema = z.object({
+  journey: journeySchema,
   onboardingDone: z.boolean(),
   confidence: fraction,
   currentStreak: count,
@@ -54,7 +60,11 @@ const schema = z.object({
       reviewCount: count,
       reviewing: z.boolean(),
       assisted: z.boolean(),
-      completedReviewRound: count.optional(),
+      recallVersion: generatorVersion.optional(),
+      recallRound: draw.optional(),
+      nextRecallRound: draw.optional(),
+      completedReviewRound: draw.optional(),
+      legacyReviewUncertain: z.boolean().optional(),
     }),
   ),
   activityProgress: z.record(id, activity).default({}),
@@ -63,6 +73,7 @@ const schema = z.object({
       id,
       z.object({
         round: z.number().int().min(0).max(1_000_000),
+        version: generatorVersion.default(1),
         progress: activity,
         completedAt: saveDate.nullable(),
       }),
@@ -189,11 +200,61 @@ function validActivity(activity: LessonActivity | undefined, progress: ActivityP
       )
         return false;
     }
-    if (p.solved && !evaluateActivity(task, p.draft).correct) return false;
+    if (p.solved && !evaluateActivity(task, p.draft).correct) {
+      // A former first-pass exercise checked the parallel but not the opening octave.
+      // Preserve earned credit only when the original evaluator accepted this draft.
+      if (
+        task.kind !== "voice" ||
+        task.id !== "repair-octaves" ||
+        !evaluateActivity({ ...task, keepOpeningOctave: false }, p.draft).correct
+      )
+        return false;
+    }
     if (p.firstCorrect === true && p.checks === 0) return false;
   }
   return true;
 }
+
+/** Mutate only the parsed copy. Old generated reviews saved the answers but
+ * not the draw. Early attempts kept their seed, due attempts incremented it.
+ * Never infer a score when more than one historical pair fits both answers. */
+function validateRecall(unit: CourseUnit, p: UnitProgress, hadPracticalReview: boolean) {
+  const matches = (checks: CourseUnit["checks"]) =>
+    Object.entries(p.answers).every(([i, answer]) => checks[Number(i)]?.options.includes(answer));
+  const legacy = p.recallVersion === undefined || p.legacyReviewUncertain;
+  p.recallVersion ??= 1;
+  if (p.reviewing) p.recallRound ??= p.nextRecallRound ?? p.reviewCount % RECALL_ROUNDS;
+  if (p.completedReviewRound !== undefined)
+    p.nextRecallRound ??= (p.completedReviewRound + 1) % RECALL_ROUNDS;
+  const authored = matches(unit.checks);
+  const missingRound =
+    legacy &&
+    p.recallVersion === 1 &&
+    !p.reviewing &&
+    p.step === 4 &&
+    p.completedAt &&
+    p.completedReviewRound === undefined &&
+    Object.keys(p.answers).length === 2 &&
+    (hadPracticalReview || p.reviewCount > 0 || !authored);
+  if (!missingRound) return !p.legacyReviewUncertain && matches(servedChecks(unit, p));
+
+  const rounds = [p.reviewCount, p.reviewCount - 1].filter((round) => {
+    if (round < 0 || round >= RECALL_ROUNDS) return false;
+    const pair = generateRecallPair(unit.id, round, 1);
+    return pair && matches(pair);
+  });
+  if (!rounds.length) return !p.legacyReviewUncertain && authored;
+  // Skip every possible previous draw on the next new review.
+  p.nextRecallRound = (rounds[0]! + 1) % RECALL_ROUNDS;
+  if (rounds.length > 1 || authored) {
+    p.legacyReviewUncertain = true;
+  } else {
+    p.completedReviewRound = rounds[0];
+    delete p.legacyReviewUncertain;
+  }
+  return true;
+}
+
 export function validateData(input: unknown): GameSave {
   safeKeys(input);
   const parsed = schema.safeParse(input);
@@ -209,24 +270,23 @@ export function validateData(input: unknown): GameSave {
   };
   if (
     data.totalCorrectNotes > data.totalNotesPlayed ||
+    data.journey.recalled > data.journey.reviews ||
+    data.journey.heardCorrect > data.journey.heard ||
+    data.journey.transferCorrect > data.journey.transferAttempts ||
+    data.journey.earCorrect > data.journey.earExamples ||
+    (data.journey.daily && !unitById(data.journey.daily.unitId)) ||
     new Set(data.creations.map((c) => c.id)).size !== data.creations.length
   )
     fail();
   if (data.activeUnitId && !unitById(data.activeUnitId)) fail();
   for (const [id, p] of Object.entries(data.unitProgress)) {
     const unit = unitById(id);
-    if (
-      !unit ||
-      Object.entries(p.answers).some(
-        ([i, answer]) => !servedChecks(unit, p)[Number(i)]?.options.includes(answer),
-      )
-    )
-      fail();
+    if (!unit || !validateRecall(unit, p, Boolean(data.practicalReviews[id]?.completedAt))) fail();
   }
   for (const [id, p] of Object.entries(data.activityProgress))
     if (!validActivity(activityForUnit(id), p)) fail();
   for (const [id, p] of Object.entries(data.practicalReviews))
-    if (!validActivity(reviewActivity(id, p.round), p.progress)) fail();
+    if (!validActivity(reviewActivity(id, p.round, p.version), p.progress)) fail();
   for (const [id, p] of Object.entries(data.conceptPractice))
     if (!unitById(id) || p.independent > p.attempts || p.recent.length > p.attempts) fail();
   for (const [chapter, draft] of Object.entries(data.creationDrafts))

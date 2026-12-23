@@ -1,11 +1,16 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
 import { lessonFor } from "./lessons.ts";
+import { examplePlan } from "./teaching-playback.ts";
+import { unitById } from "./course.ts";
 
 it("separates the pitch comparison, cancels scheduled audio, and holds a suspension's prepared note", async () => {
+  const gainPoints: number[][] = [];
   const param = () => ({
     value: 0,
-    setValueAtTime() {},
+    setValueAtTime(value: number, when: number) {
+      gainPoints.push([value, when]);
+    },
     exponentialRampToValueAtTime() {},
     setTargetAtTime() {},
   });
@@ -16,7 +21,7 @@ it("separates the pitch comparison, cancels scheduled audio, and holds a suspens
     frequency: { value: number };
     type: string;
   }[] = [];
-  class AudioContextStub {
+  class AudioContextStub extends EventTarget {
     currentTime = 10;
     state = "running";
     destination = node();
@@ -62,6 +67,8 @@ it("separates the pitch comparison, cancels scheduled audio, and holds a suspens
       playClick,
       playOnsetGrid,
       playVoicePhrase,
+      unlockAudio,
+      setMasterGain,
       stopTones,
     } = await import("./audio.ts");
     const pitch = lessonFor(0).sections[0]!.example!;
@@ -144,6 +151,48 @@ it("separates the pitch comparison, cancels scheduled audio, and holds a suspens
     assert.equal(prepared.length, 1, "the upper C is not rearticulated over the bass change");
     assert.equal(prepared[0]!.startAt, 10);
     assert.ok(prepared[0]!.stops[0]! > 11.4, "the preparation lasts through the suspension");
+    stopTones();
+
+    const ctx = unlockAudio().ctx as unknown as AudioContextStub;
+    const tied = examplePlan(unitById("9-suspensions")!.example!);
+    gainPoints.length = 0;
+    playTeachingPlan(tied);
+    assert.ok(
+      gainPoints.some(
+        ([value, when]) => Math.abs(value! - 0.16 * 0.8 * 0.55) < 1e-6 && when! > 11.6,
+      ),
+      "the upper note's fundamental stays audible across the bass change",
+    );
+
+    const play = () => playTeachingPlan(examplePlan(pitch));
+    const complete = play();
+    assert.equal(complete.canConfirm(), false, "still playing");
+    ctx.currentTime += 2;
+    assert.equal(complete.canConfirm(), true, "clock reached the end");
+    complete.stop();
+    assert.equal(complete.canConfirm(), false);
+
+    const cancelled = play();
+    stopTones();
+    ctx.currentTime += 2;
+    assert.equal(cancelled.canConfirm(), false, "a global stop invalidates the pending playback");
+    const interrupted = play();
+    ctx.state = "suspended";
+    ctx.dispatchEvent(new Event("statechange"));
+    ctx.currentTime += 2;
+    assert.equal(interrupted.canConfirm(), false);
+    ctx.state = "running";
+    assert.equal(interrupted.canConfirm(), false, "resume does not credit an interrupted clip");
+    const quiet = play();
+    setMasterGain(0);
+    const muted = play();
+    setMasterGain(0.8);
+    ctx.currentTime += 2;
+    assert.equal(quiet.canConfirm(), false);
+    assert.equal(muted.canConfirm(), false);
+    const recovered = play();
+    ctx.currentTime += 2;
+    assert.equal(recovered.canConfirm(), true, "a fresh uninterrupted replay counts");
     stopTones();
   } finally {
     Reflect.deleteProperty(globalThis, "window");

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { levelFor } from "@/lib/game/curriculum";
 import { noteName } from "@/lib/game/music";
@@ -17,6 +18,8 @@ export function SessionSummary({
   newGrade,
   onAgain,
   accuracyLabel = "Accuracy",
+  details,
+  unranked = false,
 }: {
   title: string;
   correct: number;
@@ -28,6 +31,8 @@ export function SessionSummary({
   newGrade?: number;
   onAgain: () => void;
   accuracyLabel?: string;
+  details?: ReactNode;
+  unranked?: boolean;
 }) {
   const acc = total ? Math.round((correct / total) * 100) : 0;
   const gradeLevel = useGameStore((s) => s.gradeLevel);
@@ -36,6 +41,12 @@ export function SessionSummary({
   const gradeTopicCorrect = useGameStore((s) => s.gradeTopicCorrect);
   const trial = gradeProgress({ gradeLevel, recentAtGrade, gradeTopicCorrect });
   const next = levelFor(gradeLevel + 1);
+  const labels: Record<string, string> = {
+    "new-notes": "three correct staff reads from the new notes",
+    "bass-f": "a correct Bass F staff read",
+    "rhythm-naming": "three correct rhythm names",
+    "rhythm-tapping": "three successful tap runs",
+  };
   return (
     <Dialog.Root open>
       <Dialog.Portal>
@@ -61,34 +72,43 @@ export function SessionSummary({
               lesson.
             </p>
           ) : null}
-          {trial.missingTopics.length ? (
+          {details ? <div className="mt-3 space-y-2 text-sm">{details}</div> : null}
+          {!unranked && trial.missingTopics.length ? (
             <p className="mt-3 text-sm text-[var(--color-muted)]">
-              Next focus: {trial.missingTopics.join(" and ")}. Three correct answers in each,
-              alongside the accuracy window, cover this chapter’s core skills. You can stop now and
-              return later.
+              Next focus:{" "}
+              {trial.missingTopics
+                .map((t) => labels[t] ?? `three correct answers in ${t}`)
+                .join(" and ")}
+              . You can stop now and return later.
             </p>
           ) : null}
-          <dl className="mt-5 grid grid-cols-3 gap-3 text-center">
-            <div className="rounded-[var(--radius-md)] bg-[var(--color-ink-3)] p-3">
-              <dt className="text-xs uppercase tracking-[0.12em] text-[var(--color-subtle)]">
-                {accuracyLabel}
-              </dt>
-              <dd className="mt-1 font-mono text-xl tabular-nums">{total ? `${acc}%` : "—"}</dd>
-            </div>
-            <div className="rounded-[var(--radius-md)] bg-[var(--color-ink-3)] p-3">
-              <dt className="text-xs uppercase tracking-[0.12em] text-[var(--color-subtle)]">
-                Points
-              </dt>
-              <dd className="mt-1 font-mono text-xl tabular-nums">+{points}</dd>
-            </div>
-            <div className="rounded-[var(--radius-md)] bg-[var(--color-ink-3)] p-3">
-              <dt className="text-xs uppercase tracking-[0.12em] text-[var(--color-subtle)]">
-                Streak
-              </dt>
-              <dd className="mt-1 font-mono text-xl tabular-nums">{streak}</dd>
-            </div>
-          </dl>
-          {weakNotes && weakNotes.length > 0 ? (
+          {unranked ? (
+            <p className="mt-3 text-sm">
+              Unranked practice · {correct} of {total} correct
+            </p>
+          ) : (
+            <dl className="mt-5 grid grid-cols-3 gap-3 text-center">
+              <div className="rounded-[var(--radius-md)] bg-[var(--color-ink-3)] p-3">
+                <dt className="text-xs uppercase tracking-[0.12em] text-[var(--color-subtle)]">
+                  {accuracyLabel}
+                </dt>
+                <dd className="mt-1 font-mono text-xl tabular-nums">{total ? `${acc}%` : "—"}</dd>
+              </div>
+              <div className="rounded-[var(--radius-md)] bg-[var(--color-ink-3)] p-3">
+                <dt className="text-xs uppercase tracking-[0.12em] text-[var(--color-subtle)]">
+                  Points
+                </dt>
+                <dd className="mt-1 font-mono text-xl tabular-nums">+{points}</dd>
+              </div>
+              <div className="rounded-[var(--radius-md)] bg-[var(--color-ink-3)] p-3">
+                <dt className="text-xs uppercase tracking-[0.12em] text-[var(--color-subtle)]">
+                  Streak
+                </dt>
+                <dd className="mt-1 font-mono text-xl tabular-nums">{streak}</dd>
+              </div>
+            </dl>
+          )}
+          {unranked ? null : weakNotes && weakNotes.length > 0 ? (
             <div className="mt-4 text-sm text-[var(--color-muted)]">
               Needs work: {weakNotes.map(noteName).join(", ")}
               <Button variant="outline" className="mt-3 w-full" asChild>
@@ -99,10 +119,10 @@ export function SessionSummary({
             </div>
           ) : (
             <p className="mt-4 text-sm text-[var(--color-muted)]">
-              {correct} of {total} answered true. Short sessions, often — that is the path.
+              {correct} of {total} correct. You can stop here or try another round.
             </p>
           )}
-          {!leveledUp && !trial.maxed ? (
+          {!unranked && !leveledUp && !trial.maxed ? (
             <div className="mt-4 rounded-[var(--radius-md)] bg-[var(--color-ink-3)] p-3">
               <div className="flex items-baseline justify-between text-xs text-[var(--color-muted)]">
                 <span className="uppercase tracking-[0.12em]">Grade {trial.grade} trial</span>

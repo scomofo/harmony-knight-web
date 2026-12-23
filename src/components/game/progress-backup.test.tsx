@@ -3,6 +3,8 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { ProgressBackupPanel } from "./progress-backup";
 import { makeProgressBackup } from "@/lib/game/progress-backup";
 import { useGameStore } from "@/lib/game/store";
+import { SAVE_KEY } from "@/lib/game/save-storage";
+import { GameProvider } from "./provider";
 
 beforeEach(() => {
   useGameStore.getState().resetProgress();
@@ -51,4 +53,23 @@ it("rejects an invalid file without offering replacement", async () => {
   fireEvent.change(screen.getByLabelText("Import progress file"), { target: { files: [file] } });
   await screen.findByText(/not valid JSON/);
   expect(screen.queryByRole("button", { name: "Replace current progress" })).toBeNull();
+});
+
+it("lets the learner keep an unreadable original separately from a session backup", async () => {
+  const raw = '{"state":{"old":"unfinished';
+  const valid = makeProgressBackup();
+  localStorage.setItem(SAVE_KEY, raw);
+  render(
+    <GameProvider>
+      <ProgressBackupPanel />
+    </GameProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Download original browser save" }));
+  const file = vi.mocked(URL.createObjectURL).mock.calls[0]![0] as Blob;
+  expect(await file.text()).toBe(raw);
+  expect(localStorage.getItem(SAVE_KEY)).toBe(raw);
+  await choose(valid);
+  expect(screen.getByText(/replaces the unreadable original/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Replace current progress" }));
+  expect(screen.queryByRole("button", { name: "Download original browser save" })).toBeNull();
 });

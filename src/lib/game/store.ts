@@ -26,6 +26,7 @@ import {
   CHAPTER_CREATIONS,
   freshCreation,
   validCreation,
+  matchesPiece,
   hasCreationSound,
   type CreationDraft,
   type SavedCreation,
@@ -40,9 +41,13 @@ import {
   advanceUnit,
   answerUnit,
   freshUnitProgress,
+  startReviewProgress,
+  servedChecks,
   localDayKey,
   type UnitProgress,
 } from "./learning.ts";
+
+import { journeySchema, practise, type Goal, type Journey, type Daily } from "./journey.ts";
 
 export type QuestMode = "practice" | "realtime" | "duel" | "recovery" | "study";
 
@@ -78,6 +83,12 @@ export type HeatCell = NoteHistory;
 
 type GameState = {
   hydrated: boolean;
+  journey: Journey;
+  recordUnrankedPractice: () => void;
+  recordScaleMiss: (miss: Journey["scaleMiss"]) => void;
+  chooseGoal: (goal: Goal) => void;
+  saveDaily: (daily: Daily, independentResult?: boolean) => void;
+  saveVariation: (chapter: number, draft: CreationDraft) => boolean;
   onboardingDone: boolean;
   confidence: number;
   currentStreak: number;
@@ -134,10 +145,13 @@ type GameState = {
     topicId: string;
     /** Only note-reading should colour the pitch heatmap. */
     trackHeat?: boolean;
+    sessionGrade?: number;
+    guided?: boolean;
+    evidence?: "rhythm-naming" | "rhythm-tapping";
   }) => { points: number; fever: boolean; leveledUp: boolean; newGrade: number };
   finishRecoveryIfDone: (sessionCorrect: number) => void;
   recordRealtime: (hit: boolean) => GradeOutcome;
-  recordDuel: (valid: boolean, points: number) => GradeOutcome;
+  recordDuel: (valid: boolean, points: number, guided?: boolean) => GradeOutcome;
   winDuel: () => void;
   claimQuest: (id: string) => void;
   recordHeat: (midi: number, correct: boolean) => void;
@@ -147,9 +161,10 @@ type GameState = {
 export type GradeOutcome = { leveledUp: boolean; newGrade: number };
 
 function dayKey(d = new Date()) {
-  return d.toISOString().slice(0, 10);
+  return localDayKey(d);
 }
 
+const studyTitle = "Answer 8 study questions correctly";
 function defaultQuests(grade = 0): Quest[] {
   const level = levelFor(grade);
   const study: Quest[] =
@@ -158,7 +173,7 @@ function defaultQuests(grade = 0): Quest[] {
       : [
           {
             id: "daily-study-8",
-            title: `Study: 8 answers in ${level.drillLabel}`,
+            title: studyTitle,
             mode: "study",
             targetCount: 8,
             progressCount: 0,
@@ -213,10 +228,23 @@ function emptyMastery(topicId: string): SkillMastery {
  * Judge the rolling window of answers on this grade's topics. Returns the new
  * window and whether the knight advanced.
  */
+const requiredSkills: Record<number, Record<string, number>> = {
+  1: { "new-notes": 3, "bass-f": 1 },
+  2: { "rhythm-naming": 3, "rhythm-tapping": 3 },
+  3: { keys: 3, scales: 3 },
+  4: { intervals: 3, triads: 3 },
+};
+function missingSkills(grade: number, evidence: Record<string, number> = {}) {
+  return Object.entries(requiredSkills[grade] ?? {})
+    .filter(([topic, count]) => (evidence[topic] ?? 0) < count)
+    .map(([topic]) => topic);
+}
 function judgeGrade(
   s: { gradeLevel: number; recentAtGrade: boolean[]; gradeTopicCorrect?: Record<string, number> },
   topicId: string,
   correct: boolean,
+  extra: string[] = [],
+  eligible = true,
 ): {
   recentAtGrade: boolean[];
   gradeTopicCorrect: Record<string, number>;
@@ -224,7 +252,7 @@ function judgeGrade(
   leveledUp: boolean;
 } {
   const evidence = { ...(s.gradeTopicCorrect ?? {}) };
-  if (!topicCountsForGrade(topicId, s.gradeLevel)) {
+  if (!eligible || !topicCountsForGrade(topicId, s.gradeLevel)) {
     return {
       gradeTopicCorrect: evidence,
       recentAtGrade: s.recentAtGrade,
@@ -232,10 +260,10 @@ function judgeGrade(
       leveledUp: false,
     };
   }
-  if (correct) evidence[topicId] = Math.min(3, (evidence[topicId] ?? 0) + 1);
-  const required =
-    s.gradeLevel === 3 ? ["keys", "scales"] : s.gradeLevel === 4 ? ["intervals", "triads"] : [];
-  const covered = required.every((topic) => (evidence[topic] ?? 0) >= 3);
+  if (correct)
+    for (const topic of [topicId, ...extra])
+      evidence[topic] = Math.min(3, (evidence[topic] ?? 0) + 1);
+  const covered = !missingSkills(s.gradeLevel, evidence).length;
   const threshold = GRADE_THRESHOLDS[s.gradeLevel];
   const window = threshold?.minSessionAttempts ?? 20;
   const recent = [...(s.recentAtGrade ?? []), correct].slice(-window);
@@ -271,6 +299,7 @@ function bumpQuest(quests: Quest[], mode: QuestMode, amount = 1): Quest[] {
 
 const initial = {
   hydrated: false,
+  journey: journeySchema.parse(undefined),
   onboardingDone: false,
   confidence: 0.15,
   currentStreak: 0,
@@ -344,9 +373,58 @@ export const useGameStore = create<GameState>()(
           hydrated: true,
           // Returning after a break never creates a debt or changes earned progress.
           inBrokenBladeRecovery: false,
-          quests: get().questsDay === today ? get().quests : defaultQuests(get().gradeLevel),
+          quests:
+            get().questsDay === today
+              ? get().quests.map((q) => (q.mode === "study" ? { ...q, title: studyTitle } : q))
+              : defaultQuests(get().gradeLevel),
           questsDay: today,
           weakNotesMidi: weakNotesFor(get().heatmap),
+        });
+      },
+      recordUnrankedPractice: () => set({ journey: practise(get().journey) }),
+      recordScaleMiss: (scaleMiss) => set({ journey: practise({ ...get().journey, scaleMiss }) }),
+      chooseGoal: (goal) => set({ journey: { ...get().journey, goal } }),
+      saveDaily: (daily, independentResult) => {
+        const j = get().journey;
+        if (daily.day !== localDayKey() || (j.daily?.day === daily.day && j.daily.finished)) return;
+        const audio = daily.goal === "ear" || daily.goal === "course";
+        const noAudio =
+          audio && (daily.visual || get().settings.muted || !get().settings.masterVolume);
+        const attempt =
+          !daily.assisted &&
+          !noAudio &&
+          independentResult !== undefined &&
+          !(j.daily?.day === daily.day && j.daily.transfer);
+        const newTransfer = Boolean(
+          daily.transfer && (j.daily?.day !== daily.day || !j.daily?.transfer),
+        );
+        const audioCheck = newTransfer && audio && attempt;
+        const delay = j.pitchDay ? (Date.parse(daily.day) - Date.parse(j.pitchDay)) / 864e5 : 0;
+        const delayedPitch = audio && newTransfer && delay >= 1 && delay <= 7;
+        const updated: Journey = {
+          ...j,
+          daily,
+          delayedPitch:
+            j.delayedPitch ??
+            (delayedPitch
+              ? {
+                  day: delay,
+                  mode: audioCheck ? "audio" : "visual",
+                  correct: audioCheck ? independentResult : undefined,
+                }
+              : undefined),
+          earExamples: j.earExamples + Number(audioCheck),
+          earCorrect: j.earCorrect + Number(audioCheck && independentResult),
+          visualExamples: j.visualExamples + Number(newTransfer && audio && !attempt),
+          sessions: j.sessions + Number(Boolean(daily.finished)),
+          transferAttempts: j.transferAttempts + Number(attempt),
+          transferCorrect: j.transferCorrect + Number(attempt && independentResult),
+        };
+        set({
+          journey:
+            daily.recall || daily.transfer || daily.finished
+              ? practise(updated, new Date(), newTransfer)
+              : updated,
         });
       },
       completeOnboarding: () => set({ onboardingDone: true }),
@@ -356,6 +434,10 @@ export const useGameStore = create<GameState>()(
         const s = get();
         set({
           activeUnitId: id,
+          journey:
+            id === "0-pitch" && !s.journey.pitchDay && !s.unitProgress[id]?.completedAt
+              ? { ...s.journey, pitchDay: localDayKey() }
+              : s.journey,
           unitProgress: { ...s.unitProgress, [id]: s.unitProgress[id] ?? freshUnitProgress() },
         });
       },
@@ -366,6 +448,7 @@ export const useGameStore = create<GameState>()(
         const next = answerUnit(unit, p, answer);
         if (next === p) return;
         set({
+          journey: practise(get().journey),
           unitProgress: { ...get().unitProgress, [id]: next },
           lastActiveAt: new Date().toISOString(),
         });
@@ -376,7 +459,9 @@ export const useGameStore = create<GameState>()(
         const p = s.unitProgress[id];
         if (!unit || !p) return;
         const review = p.reviewing ? s.practicalReviews[id] : undefined;
-        const activity = review ? reviewActivity(id, review.round) : activityForUnit(id);
+        const activity = review
+          ? reviewActivity(id, review.round, review.version ?? 1)
+          : activityForUnit(id);
         if (
           p.step === 1 &&
           activity &&
@@ -387,7 +472,17 @@ export const useGameStore = create<GameState>()(
         if (next === p) return;
         const finished = next.step === 4;
         const today = localDayKey();
+        const due = finished && next.reviewCount > p.reviewCount;
+        const independent =
+          due && !p.assisted && servedChecks(unit, p).every((q, i) => q.answer === p.answers[i]);
         set({
+          journey: finished
+            ? practise({
+                ...s.journey,
+                reviews: s.journey.reviews + Number(due),
+                recalled: s.journey.recalled + Number(independent),
+              })
+            : s.journey,
           unitProgress: { ...s.unitProgress, [id]: next },
           practicalReviews:
             finished && review
@@ -415,7 +510,8 @@ export const useGameStore = create<GameState>()(
             ? previous && !previous.completedAt
               ? previous
               : {
-                  round: (previous?.round ?? -1) + 1,
+                  version: 2 as const,
+                  round: ((previous?.round ?? -1) + 1) % 1000001,
                   progress: { index: 0, tasks: {} },
                   completedAt: null,
                 }
@@ -432,14 +528,7 @@ export const useGameStore = create<GameState>()(
             : s.practicalReviews,
           unitProgress: {
             ...s.unitProgress,
-            [id]: {
-              ...p,
-              step: review ? (practical ? 1 : 2) : 0,
-              answers: {},
-              reviewing: review,
-              assisted: !review || Boolean(usedHelp),
-              completedReviewRound: undefined,
-            },
+            [id]: startReviewProgress(p, review, Boolean(usedHelp), Boolean(practical)),
           },
         });
       },
@@ -452,9 +541,13 @@ export const useGameStore = create<GameState>()(
       updateLearningActivity: (id, action) => {
         const s = get();
         const review = s.unitProgress[id]?.reviewing ? s.practicalReviews[id] : undefined;
-        const activity = review ? reviewActivity(id, review.round) : activityForUnit(id);
+        const activity = review
+          ? reviewActivity(id, review.round, review.version ?? 1)
+          : activityForUnit(id);
         if (!activity) return;
         const previous = review?.progress ?? s.activityProgress[id];
+        if (action.type === "check" && (s.settings.muted || !s.settings.masterVolume))
+          action = { ...action, listeningMode: "silent" };
         const next = updateActivity(activity, previous, action);
         if (next === previous) return;
         const task = activity.tasks[next.index]!;
@@ -462,7 +555,22 @@ export const useGameStore = create<GameState>()(
           action.type === "check" &&
           !previous?.tasks[task.id]?.checks &&
           next.tasks[task.id]?.checks === 1;
+        const result = next.tasks[task.id];
+        const played = result?.listeningMode === "played" && !result.assisted;
         set({
+          journey: firstCheck
+            ? practise(
+                {
+                  ...s.journey,
+                  heard: s.journey.heard + Number(played),
+                  heardCorrect: s.journey.heardCorrect + Number(played && result.firstCorrect),
+                  quiet: s.journey.quiet + Number(result?.listeningMode === "silent"),
+                  guided: s.journey.guided + Number(Boolean(result?.assisted)),
+                },
+                new Date(),
+                true,
+              )
+            : s.journey,
           activityProgress: review ? s.activityProgress : { ...s.activityProgress, [id]: next },
           practicalReviews: review
             ? { ...s.practicalReviews, [id]: { ...review, progress: next } }
@@ -482,7 +590,7 @@ export const useGameStore = create<GameState>()(
           action.type === "reveal" ||
           action.type === "hint" ||
           action.type === "support" ||
-          (review && firstCheck && !next.tasks[task.id]!.firstCorrect)
+          (firstCheck && (result?.assisted || (review && !result?.firstCorrect)))
         )
           get().useLearningHint(id);
       },
@@ -497,6 +605,26 @@ export const useGameStore = create<GameState>()(
         const draft = { ...(get().creationDrafts[chapter] ?? freshCreation(chapter)), ...patch };
         if (!validCreation(chapter, draft)) return;
         set({ creationDrafts: { ...get().creationDrafts, [chapter]: draft } });
+      },
+      saveVariation: (chapter, draft) => {
+        const s = get();
+        if (
+          !validCreation(chapter, draft) ||
+          !hasCreationSound(chapter, draft) ||
+          s.creations.length >= 200
+        )
+          return false;
+        const id = `piece-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+        const creation = {
+          ...draft,
+          title: draft.title.trim() || CHAPTER_CREATIONS[chapter]!.title,
+          id,
+          savedId: id,
+          chapter,
+          updatedAt: new Date().toISOString(),
+        };
+        set({ journey: practise(s.journey), creations: [...s.creations, creation] });
+        return true;
       },
       saveCreation: (chapter) => {
         const s = get(),
@@ -519,6 +647,7 @@ export const useGameStore = create<GameState>()(
           updatedAt: new Date().toISOString(),
         };
         set({
+          journey: practise(s.journey),
           creations: [...s.creations.filter((c) => c.id !== id), creation],
           creationDrafts: { ...s.creationDrafts, [chapter]: creation },
         });
@@ -532,8 +661,11 @@ export const useGameStore = create<GameState>()(
         // Only this chapter's draft will be displaced. Preserve any work in it first.
         if (
           draft &&
-          JSON.stringify(draft) !== JSON.stringify(freshCreation(saved.chapter)) &&
-          !get().saveCreation(saved.chapter)
+          !matchesPiece(
+            draft,
+            get().creations.find((c) => c.id === draft.savedId) ?? freshCreation(saved.chapter),
+          ) &&
+          !get().saveVariation(saved.chapter, draft)
         )
           return false;
         set({
@@ -562,7 +694,16 @@ export const useGameStore = create<GameState>()(
         set({ srItems: items });
         return result;
       },
-      recordPractice: ({ midi, correct, responseMs, topicId, trackHeat = true }) => {
+      recordPractice: ({
+        midi,
+        correct,
+        responseMs,
+        topicId,
+        trackHeat = true,
+        guided = false,
+        sessionGrade,
+        evidence,
+      }) => {
         const s = get();
         const streak = correct ? s.currentStreak + 1 : 0;
         const fever = streak >= FEVER_THRESHOLD;
@@ -584,10 +725,20 @@ export const useGameStore = create<GameState>()(
           s,
           topicId,
           correct,
+          topicId === "note-reading-c4-b4" &&
+            s.gradeLevel === 1 &&
+            [53, 62, 65, 69, 71].includes(midi)
+            ? midi === 53
+              ? ["new-notes", "bass-f"]
+              : ["new-notes"]
+            : topicId === "rhythm" && evidence
+              ? [evidence]
+              : [],
+          !guided && (sessionGrade === undefined || sessionGrade === s.gradeLevel),
         );
         const isNoteReading = topicId === "note-reading-c4-b4";
         const heatmap =
-          trackHeat && isNoteReading
+          !guided && trackHeat && isNoteReading
             ? { ...s.heatmap, [midi]: recordNoteAttempt(heat, correct) }
             : s.heatmap;
         const questMode: QuestMode = s.inBrokenBladeRecovery
@@ -597,6 +748,7 @@ export const useGameStore = create<GameState>()(
             : "study";
 
         set({
+          journey: practise({ ...s.journey, guided: s.journey.guided + Number(guided) }),
           currentStreak: streak,
           bestStreak: Math.max(s.bestStreak, streak),
           totalNotesPlayed: totalNotes,
@@ -605,7 +757,7 @@ export const useGameStore = create<GameState>()(
           gradeTopicCorrect,
           lastActiveAt: new Date().toISOString(),
           harmonyPoints: s.harmonyPoints + points,
-          mastery: { ...s.mastery, [topicId]: nextMastery },
+          mastery: guided ? s.mastery : { ...s.mastery, [topicId]: nextMastery },
           heatmap,
           weakNotesMidi: weakNotesFor(heatmap),
           quests: correct ? bumpQuest(s.quests, questMode) : s.quests,
@@ -623,6 +775,7 @@ export const useGameStore = create<GameState>()(
         const s = get();
         const judged = judgeGrade(s, "realtime", hit);
         set({
+          journey: practise(s.journey),
           lastActiveAt: new Date().toISOString(),
           currentStreak: hit ? s.currentStreak + 1 : 0,
           bestStreak: hit ? Math.max(s.bestStreak, s.currentStreak + 1) : s.bestStreak,
@@ -634,10 +787,11 @@ export const useGameStore = create<GameState>()(
         });
         return { leveledUp: judged.leveledUp, newGrade: judged.gradeLevel };
       },
-      recordDuel: (valid, points) => {
+      recordDuel: (valid, points, guided = false) => {
         const s = get();
-        const judged = judgeGrade(s, "duel", valid);
+        const judged = judgeGrade(s, "duel", valid, [], !guided);
         set({
+          journey: practise({ ...s.journey, guided: s.journey.guided + Number(guided) }),
           lastActiveAt: new Date().toISOString(),
           harmonyPoints: s.harmonyPoints + points,
           quests: valid ? bumpQuest(s.quests, "duel") : s.quests,
@@ -716,7 +870,10 @@ export const useGameStore = create<GameState>()(
 export function questRoute(mode: QuestMode, grade = 0): AppRoute {
   if (mode === "duel") return "/duel";
   if (mode === "realtime") return "/realtime";
-  if (mode === "study") return levelFor(grade).route;
+  if (mode === "study") {
+    const route = levelFor(grade).route;
+    return route === "/practice" || route === "/duel" || route === "/realtime" ? "/sensory" : route;
+  }
   return "/practice";
 }
 
@@ -764,11 +921,6 @@ export function gradeProgress(s: {
     neededAccuracy: threshold.minSessionAccuracy,
     remaining,
     maxed: false,
-    missingTopics: (s.gradeLevel === 3
-      ? ["keys", "scales"]
-      : s.gradeLevel === 4
-        ? ["intervals", "triads"]
-        : []
-    ).filter((topic) => (s.gradeTopicCorrect?.[topic] ?? 0) < 3),
+    missingTopics: missingSkills(s.gradeLevel, s.gradeTopicCorrect),
   };
 }

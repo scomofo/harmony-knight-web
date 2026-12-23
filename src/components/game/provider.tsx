@@ -3,6 +3,7 @@ import { resumeAudio, setMasterGain } from "@/lib/game/audio";
 import { useGameStore } from "@/lib/game/store";
 import { SAVE_KEY, useSaveNotice } from "@/lib/game/save-storage";
 import { KnightCrest } from "./crest";
+import { OriginalSaveDownload } from "./progress-backup";
 
 export function GameProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
@@ -50,9 +51,10 @@ export function GameProvider({ children }: { children: ReactNode }) {
   return (
     <>
       {notice && (
-        <p role="status" className="border-b p-3 text-sm">
-          {notice}
-        </p>
+        <div className="border-b p-3 text-sm">
+          <p role="status">{notice}</p>
+          <OriginalSaveDownload />
+        </div>
       )}
       {children}
     </>

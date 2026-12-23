@@ -19,7 +19,7 @@ it("checks listening choices, saves a correction, and gates recall until every c
       .mocked(playTeachingPlan)
       .mock.calls.at(-1)![0]
       .events.map((e) => e.notes),
-  ).toEqual([[60], [69]]);
+  ).toEqual([[60], [62]]);
   click("Lower");
   click("Check my answer");
   expect(screen.getByText("Try adjusting your answer.")).toBeTruthy();

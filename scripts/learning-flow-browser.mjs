@@ -35,6 +35,19 @@ async function solve(activity, guided = false) {
     if (guided) {
       await button("Show a worked answer").click();
     } else if (task.kind === "listening" || task.kind === "harmony-listening") {
+      for (const label of task.kind === "listening"
+        ? ["the sounds"]
+        : task.clips.map((c) => c.label)) {
+        await button(`Hear ${label}`).click();
+        await button("Stop sound").evaluate(
+          (el) =>
+            new Promise((resolve) => {
+              const poll = () => (el.disabled ? resolve() : requestAnimationFrame(poll));
+              poll();
+            }),
+        );
+      }
+      await page.getByText("Listening complete.", { exact: true }).waitFor();
       await button(task.options[task.solution[0][0]]).click();
     } else if (task.kind === "chord") {
       for (const note of task.solution[0]) {
@@ -72,6 +85,7 @@ try {
   await page.screenshot({ path: join(out, "completion.png"), fullPage: true });
   const completed = await state();
   assert.equal(completed.harmonyPoints, 25);
+  assert.equal(completed.journey.heardCorrect, 3);
   assert.equal(completed.unitProgress["0-pitch"].step, 4);
 
   await page.getByRole("link", { name: "Explore the learning path", exact: true }).click();

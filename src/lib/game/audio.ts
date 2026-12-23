@@ -11,9 +11,12 @@ type Bus = {
 let bus: Bus | null = null;
 let masterGain = 0.8;
 const activeTones = new Set<OscillatorNode>();
+// A later playback, mute or interruption invalidates pending listening evidence.
+let playbackEpoch = 0;
 
 /** Cancel current and scheduled teaching tones when a learner stops or leaves. */
 export function stopTones() {
+  playbackEpoch++;
   for (const osc of activeTones) osc.stop();
   activeTones.clear();
 }
@@ -28,6 +31,9 @@ function getCtx(): AudioContext {
 export function unlockAudio() {
   if (!bus) {
     const ctx = getCtx();
+    ctx.addEventListener?.("statechange", () => {
+      if (ctx.state !== "running") playbackEpoch++;
+    });
     const master = ctx.createGain();
     const sfx = ctx.createGain();
     const music = ctx.createGain();
@@ -47,6 +53,7 @@ export function unlockAudio() {
 
 export function setMasterGain(value: number) {
   masterGain = Math.max(0, Math.min(1, value));
+  if (masterGain === 0) playbackEpoch++;
   if (!bus) return;
   const v = masterGain;
   bus.master.gain.setTargetAtTime(v * v, bus.ctx.currentTime, 0.03);
@@ -64,6 +71,7 @@ function playTone(
   when: number,
   type: OscillatorType,
   gain = 0.18,
+  sustain = false,
 ) {
   const osc = ctx.createOscillator();
   activeTones.add(osc);
@@ -78,8 +86,12 @@ function playTone(
   g.connect(dest);
   const t = when;
   g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(gain, t + 0.018);
-  g.gain.exponentialRampToValueAtTime(gain * 0.55, t + 0.08);
+  g.gain.exponentialRampToValueAtTime(gain, t + Math.min(0.018, duration * 0.2));
+  g.gain.exponentialRampToValueAtTime(gain * 0.55, t + Math.min(0.08, duration * 0.5));
+  if (sustain) {
+    const release = Math.min(0.06, duration * 0.2);
+    g.gain.setValueAtTime(gain * 0.55, t + duration - release);
+  }
   g.gain.exponentialRampToValueAtTime(0.0001, t + duration);
   osc.start(t);
   osc.stop(t + duration + 0.02);
@@ -91,10 +103,16 @@ function playTone(
   };
 }
 
-function layeredNote(freq: number, duration: number, when: number, volume: number) {
+function layeredNote(
+  freq: number,
+  duration: number,
+  when: number,
+  volume: number,
+  sustain = false,
+) {
   if (!bus) return;
   const { ctx, sfx } = bus;
-  playTone(sfx, ctx, freq, duration, when, "triangle", 0.16 * volume);
+  playTone(sfx, ctx, freq, duration, when, "triangle", 0.16 * volume, sustain);
   playTone(sfx, ctx, freq * 2, duration * 0.7, when, "sine", 0.05 * volume);
   playTone(sfx, ctx, freq * 3, duration * 0.4, when, "sine", 0.025 * volume);
 }
@@ -256,21 +274,46 @@ export function playTeachingPlan(plan: TeachingPlan, speed = 1) {
   const rate = Math.max(0.5, Math.min(1, speed));
   stopTones();
   const b = unlockAudio();
+  const epoch = playbackEpoch;
+  let stopped = false;
+  const audible =
+    masterGain > 0 &&
+    plan.events.some(
+      (e) => e.duration > 0 && (e.click || (e.notes.length > 0 && (e.volume ?? 1) > 0)),
+    );
   const start = b.ctx.currentTime + 0.04;
   for (const event of plan.events) {
+    if (!event.click && event.volume === 0) continue;
     const when = start + event.at / rate;
     if (event.click) clickAt(b.ctx, b.sfx, when, event.click === "accent");
     else
       for (const midi of event.notes) {
         if (event.timbre)
           timbreAt(b, midi, event.timbre, event.duration / rate, event.volume ?? 1, when);
-        else layeredNote(midiToFreq(midi), event.duration / rate, when, event.volume ?? 0.8);
+        else
+          layeredNote(
+            midiToFreq(midi),
+            event.duration / rate,
+            when,
+            event.volume ?? 0.8,
+            event.sustain,
+          );
       }
   }
   const owned = [...activeTones];
+  const elapsed = () => Math.max(0, (b.ctx.currentTime - start) * rate);
   return {
-    elapsed: () => Math.max(0, (b.ctx.currentTime - start) * rate),
+    elapsed,
+    /** Evidence of completed app playback only. Hardware output remains unknown. */
+    canConfirm: () =>
+      !stopped &&
+      epoch === playbackEpoch &&
+      audible &&
+      masterGain > 0 &&
+      b.ctx.state === "running" &&
+      elapsed() >= plan.duration,
     stop: () => {
+      stopped = true;
       for (const osc of owned) if (activeTones.delete(osc)) osc.stop();
     },
   };
@@ -285,7 +328,7 @@ export function playProgression(chords: number[][], gap = 0.75, duration = 0.7, 
   });
 }
 
-/** A short click pattern for rhythm playback: accented first beat. */
+/** An accented click marks each onset. The note lasts for its written beat count. */
 export function playRhythmPattern(beats: number[], bpm = 88, midi = 60) {
   const b = unlockAudio();
   const beatSec = 60 / bpm;
@@ -294,7 +337,7 @@ export function playRhythmPattern(beats: number[], bpm = 88, midi = 60) {
   beats.forEach((beat, i) => {
     const when = ctx.currentTime + offset;
     clickAt(ctx, sfx, when, i === 0);
-    layeredNote(midiToFreq(midi), Math.min(0.35, beat * beatSec), when, 0.7);
+    layeredNote(midiToFreq(midi), beat * beatSec, when, 0.7, true);
     offset += beat * beatSec;
   });
   return offset;
@@ -325,7 +368,7 @@ export function playOnsetGrid(
     const attacks = [...row].sort((a, b) => a - b);
     attacks.forEach((column, i) => {
       const duration = ((attacks[i + 1] ?? columns) - column) * stepSeconds - 0.02;
-      layeredNote(midiToFreq(r ? 55 : 67), duration, start + column * stepSeconds, 0.65);
+      layeredNote(midiToFreq(r ? 55 : 67), duration, start + column * stepSeconds, 0.65, true);
     });
   });
 }
@@ -349,6 +392,7 @@ export function playVoicePhrase(
         gap * (end - i) - 0.03,
         start + i * gap,
         lower ? 0.55 : 0.8,
+        true,
       );
       i = end - 1;
     }

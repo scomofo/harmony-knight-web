@@ -9,6 +9,7 @@ export const Route = createFileRoute("/sensory")({
 function SensoryRoute() {
   return (
     <QuizScreen
+      studyRoute="/sensory"
       title="Listening"
       topicId="sensory"
       make={(rng) => sensoryExercise(rng)}

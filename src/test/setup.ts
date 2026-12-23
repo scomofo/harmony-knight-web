@@ -20,7 +20,7 @@ vi.mock("@/lib/game/audio", () => {
   return {
     playTeachingPlan: vi.fn((_plan, speed = 1) => {
       const start = Date.now();
-      return { elapsed: () => ((Date.now() - start) / 1000) * speed, stop };
+      return { canConfirm: () => true, elapsed: () => ((Date.now() - start) / 1000) * speed, stop };
     }),
     playChord: vi.fn(),
     playChosenNote: vi.fn(),
@@ -30,7 +30,9 @@ vi.mock("@/lib/game/audio", () => {
     playMidi: vi.fn(),
     playMidiSequence: vi.fn(),
     playProgression: vi.fn(),
-    playRhythmPattern: vi.fn(),
+    playRhythmPattern: vi.fn(
+      (beats: number[], bpm: number) => (beats.reduce((sum, b) => sum + b, 0) * 60) / bpm,
+    ),
     playSuccess: vi.fn(),
     playTimbre: vi.fn(),
     playOnsetGrid: vi.fn(),
@@ -38,7 +40,14 @@ vi.mock("@/lib/game/audio", () => {
     stopTones: stop,
     setMasterGain: vi.fn(),
     resumeAudio: vi.fn(),
-    unlockAudio: vi.fn(),
+    unlockAudio: vi.fn(() => ({
+      ctx: {
+        get currentTime() {
+          return performance.now() / 1000;
+        },
+        state: "running",
+      },
+    })),
   };
 });
 afterEach(() => {

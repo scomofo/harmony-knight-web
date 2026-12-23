@@ -27,11 +27,7 @@ describe("authored interactive activities", () => {
           `${id}/${t.id}`,
         );
         if (t.kind === "voice") assert.equal(t.positions.length, t.solution[0]!.length);
-        if (
-          t.kind !== "rhythm" &&
-          t.kind !== "listening" &&
-          t.kind !== "harmony-listening"
-        ) {
+        if (t.kind !== "rhythm" && t.kind !== "listening" && t.kind !== "harmony-listening") {
           assert.equal(new Set(t.choices.map((c) => c.midi)).size, t.choices.length);
           for (const n of t.initial.flat())
             assert.ok(
@@ -47,6 +43,9 @@ describe("authored interactive activities", () => {
     assert.equal(correct("4-triads", [[60, 64, 67]], 1), false);
     assert.equal(correct("4-inversions", [[72, 64, 67]], 1), true);
     assert.equal(correct("4-inversions", [[60, 64, 67]], 1), false);
+    assert.equal(correct("4-inversions", [[60, 67, 76]], 0), true, "open root position");
+    assert.equal(correct("4-inversions", [[60, 67, 76]], 1), false, "C is still the bass");
+    assert.equal(correct("4-inversions", [[60, 72, 76]], 0), false, "missing fifth");
     assert.equal(correct("4-inversions", [[64, 67, 72, 72]], 1), false);
     assert.equal(correct("8-sevenths", [[60, 64, 67, 70]], 1), false);
   });
@@ -130,7 +129,12 @@ describe("authored interactive activities", () => {
     assert.equal(correct("6-parallels", [[67, 69]]), false);
     assert.equal(correct("6-parallels", [[65, 65]]), false, "a fourth above the bass is dissonant");
     assert.equal(correct("6-parallels", [[72, 71]], 1), true, "repair parallel octaves");
-    assert.equal(correct("6-parallels", [[72, 74]], 1), false, "parallel octaves still fuse the lines");
+    assert.equal(correct("6-parallels", [[64, 65]], 1), false, "keep the opening octave");
+    assert.equal(
+      correct("6-parallels", [[72, 74]], 1),
+      false,
+      "parallel octaves still fuse the lines",
+    );
   });
   it("requires contrary steps and the final octave for a closing gesture", () => {
     assert.equal(correct("9-close", [[71, 72]]), true);
@@ -181,6 +185,35 @@ describe("authored interactive activities", () => {
 });
 
 describe("activity progress and lesson integration", () => {
+  it("requires playback evidence for independent listening and preserves the first mode", () => {
+    for (const id of ["0-pitch", "5-cadences"]) {
+      const activity = activityForUnit(id)!;
+      const t = activity.tasks[0]!;
+      const edit = { type: "edit", draft: t.solution } as const;
+      const answer = updateActivity(activity, undefined, edit);
+      const silent = updateActivity(activity, answer, { type: "check" });
+      assert.equal(silent.tasks[t.id]!.solved, true, id);
+      assert.equal(silent.tasks[t.id]!.assisted, true, id);
+      assert.equal(silent.tasks[t.id]!.firstCorrect, false, id);
+      const retry = updateActivity(activity, silent, { type: "retry" });
+      const checked = updateActivity(activity, updateActivity(activity, retry, edit), {
+        type: "check",
+        listeningMode: "played",
+      });
+      assert.equal(checked.tasks[t.id]!.listeningMode, "silent");
+      assert.equal(checked.tasks[t.id]!.firstCorrect, false);
+      const independent = updateActivity(activity, answer, {
+        type: "check",
+        listeningMode: "played",
+      });
+      assert.equal(independent.tasks[t.id]!.firstCorrect, true);
+      const helped = updateActivity(activity, updateActivity(activity, answer, { type: "hint" }), {
+        type: "check",
+        listeningMode: "played",
+      });
+      assert.equal(helped.tasks[t.id]!.firstCorrect, false);
+    }
+  });
   it("preserves first-check errors across edits, worked answers, retries and serialization", () => {
     const activity = activityForUnit("4-triads")!;
     let p = updateActivity(activity, undefined, { type: "check" });

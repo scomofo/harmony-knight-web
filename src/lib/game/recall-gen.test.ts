@@ -164,8 +164,7 @@ function verifyGenerated(id: string, q: CheckQuestion): void {
         assert.equal(q.answer, m[1] === "p" ? "Softly" : "Loudly", p);
       else if ((m = p.match(/asks for the (louder|softer) sound/)))
         assert.equal(q.answer, m[1] === "louder" ? "f (forte)" : "p (piano)", p);
-      else if (p.includes("played again marked"))
-        assert.equal(q.answer, "Only the loudness", p);
+      else if (p.includes("played again marked")) assert.equal(q.answer, "Only the loudness", p);
       else assert.fail(`unverified 0-dynamics prompt: ${p}`);
       break;
     case "0-timbre":
@@ -203,13 +202,13 @@ function verifyGenerated(id: string, q: CheckQuestion): void {
         const counted = desc.match(/^(\d+) (.+) notes$/);
         const total = counted
           ? Number(counted[1]) * beatsOfValueName(counted[2]!)
-          : desc.split(", ").reduce((sum, tok) => sum + beatsOfValueName(tok.replace(/ note$/, "")), 0);
+          : desc
+              .split(", ")
+              .reduce((sum, tok) => sum + beatsOfValueName(tok.replace(/ note$/, "")), 0);
         assert.equal(q.answer, { 2: "2/4", 3: "3/4", 4: "4/4" }[total as 2 | 3 | 4], p);
         // The described bar must be one of the family's own patterns.
         assert.ok(
-          RHYTHMS.some(
-            (r) => r.meter === q.answer && r.beats.reduce((a, b) => a + b, 0) === total,
-          ),
+          RHYTHMS.some((r) => r.meter === q.answer && r.beats.reduce((a, b) => a + b, 0) === total),
           p,
         );
       } else if ((m = p.match(/^(\d\/\d) is usually felt as/))) {
@@ -275,7 +274,7 @@ function verifyGenerated(id: string, q: CheckQuestion): void {
       } else assert.fail(`unverified 3-circle prompt: ${p}`);
       break;
     case "3-minor":
-      if ((m = p.match(/In (\S+) minor \(natural minor\), which note is raised/))) {
+      if ((m = p.match(/What is the seventh note of (\S+) harmonic minor/))) {
         const major = KEYS.find((k) => k.relative === `${m![1]} Minor`)!;
         const tonicPc = (((TONIC_MIDI[major.tonic]! - 3) % 12) + 12) % 12;
         assert.equal(pcOfName(q.answer), (tonicPc + 11) % 12, p);
@@ -284,13 +283,10 @@ function verifyGenerated(id: string, q: CheckQuestion): void {
         const key = keyByTonic(m[2]!);
         assert.equal(
           q.answer,
-          m[1] === "parallel"
-            ? `${key.tonic} minor`
-            : key.relative.replace(/ Minor$/, " minor"),
+          m[1] === "parallel" ? `${key.tonic} minor` : key.relative.replace(/ Minor$/, " minor"),
           p,
         );
-      } else if (p.startsWith("Melodic minor"))
-        assert.equal(q.answer, "The 6th and the 7th", p);
+      } else if (p.startsWith("Melodic minor")) assert.equal(q.answer, "The 6th and the 7th", p);
       else assert.fail(`unverified 3-minor prompt: ${p}`);
       break;
     case "4-intervals": {
@@ -317,7 +313,11 @@ function verifyGenerated(id: string, q: CheckQuestion): void {
         imperfectConsonance: "An imperfect consonance",
         dissonance: "A dissonance",
       };
-      if ((m = p.match(/Which of these intervals is (dissonant|a perfect consonance|an imperfect consonance)\?/))) {
+      if (
+        (m = p.match(
+          /Which of these intervals is (dissonant|a perfect consonance|an imperfect consonance)\?/,
+        ))
+      ) {
         const cls =
           m[1] === "dissonant"
             ? "dissonance"
@@ -339,9 +339,15 @@ function verifyGenerated(id: string, q: CheckQuestion): void {
         return names.map((n) => (pcOfName(n) - rootPc + 12) % 12);
       };
       const qualityOfSteps = (steps: number[]) =>
-        steps.join() === majorTriad(60).map((x) => x - 60).join()
+        steps.join() ===
+        majorTriad(60)
+          .map((x) => x - 60)
+          .join()
           ? "Major"
-          : steps.join() === minorTriad(60).map((x) => x - 60).join()
+          : steps.join() ===
+              minorTriad(60)
+                .map((x) => x - 60)
+                .join()
             ? "Minor"
             : "Other";
       if ((m = p.match(/Which notes spell a (\S) (major|minor) triad/))) {
@@ -386,7 +392,9 @@ function verifyGenerated(id: string, q: CheckQuestion): void {
         const list = groups[m[1]!]!;
         assert.equal(
           q.answer,
-          list.length === 1 ? `${list[0]} only` : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`,
+          list.length === 1
+            ? `${list[0]} only`
+            : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`,
           p,
         );
       } else assert.fail(`unverified 5-function prompt: ${p}`);
@@ -428,7 +436,9 @@ function verifyGenerated(id: string, q: CheckQuestion): void {
         assert.equal(id, "5-open-endings", p);
         assert.equal(m[2], chordNameExpected(m[1]!, 4), p);
         assert.equal(q.answer, "Half", p);
-      } else if ((m = p.match(/A phrase in (\S+) major moves from (\S+ \w+) \(V\) to (\S+ \w+) \(vi\)/))) {
+      } else if (
+        (m = p.match(/A phrase in (\S+) major moves from (\S+ \w+) \(V\) to (\S+ \w+) \(vi\)/))
+      ) {
         assert.equal(id, "5-open-endings", p);
         assert.equal(m[2], chordNameExpected(m[1]!, 4), p);
         assert.equal(m[3], chordNameExpected(m[1]!, 5), p);
@@ -525,7 +535,7 @@ describe("generated recall (Phase 1)", () => {
     }
   });
 
-  it("fallback units serve the authored pair even during review", () => {
+  it("version 1 preserves original pairs for units without theory generators", () => {
     for (const id of EXPECTED_FALLBACK) {
       const unit = unitById(id)!;
       const reviewing: UnitProgress = {
@@ -535,11 +545,29 @@ describe("generated recall (Phase 1)", () => {
         reviewing: true,
         reviewCount: 3,
       };
-      assert.equal(generateRecallPair(id, 3), undefined, id);
+      reviewing.recallVersion = 1;
+      assert.equal(generateRecallPair(id, 3, 1), undefined, id);
       assert.equal(servedChecks(unit, reviewing), unit.checks, id);
     }
   });
 
+  it("rotates two additional, distinct scenarios for each of the other 28 units", () => {
+    for (const id of EXPECTED_FALLBACK) {
+      const prompts = new Set(unitById(id)!.checks.map((q) => q.prompt));
+      for (const round of [0, 1]) {
+        const pair = generateRecallPair(id, round)!;
+        assert.deepEqual(generateRecallPair(id, round), pair);
+        assert.equal(pair.length, 2);
+        assert.ok(!prompts.has(pair[0]!.prompt), id);
+        prompts.add(pair[0]!.prompt);
+        for (const q of pair) {
+          assert.ok(q.why && q.options.includes(q.answer));
+          assert.equal(q.options.length, new Set(q.options).size);
+        }
+      }
+      assert.equal(prompts.size, 4);
+    }
+  });
   it("the served pair is stable mid-review, answers included", () => {
     const unit = unitById("4-intervals")!;
     const base: UnitProgress = {

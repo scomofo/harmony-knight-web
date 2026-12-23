@@ -21,6 +21,7 @@
     "test:template": "node scripts/test-template.mjs",
     "test:unit": "node --experimental-strip-types --test src/lib/game/*.test.ts",
     "test:ui": "vitest run",
+    "test:return-flow": "node --experimental-strip-types scripts/return-flow-browser.mjs",
     "test:learning-flow": "node --experimental-strip-types scripts/learning-flow-browser.mjs"
   },
   "dependencies": {

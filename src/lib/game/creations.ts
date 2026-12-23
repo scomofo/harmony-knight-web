@@ -97,7 +97,7 @@ export const CHAPTER_CREATIONS: CreationTemplate[] = [
   {
     title: "Recolour Homeward Loop",
     prompt:
-      "Keep a groove steady while you cycle through richer versions of familiar harmony: Cmaj7, Am7, Fmaj7 and G7. Change the chord colour without losing the underlying pulse.",
+      "Repeat your groove over four bars of Cmaj7, Am7, Fmaj7 and G7. Change one chord and listen for the new colour.",
     kind: "rhythm",
     steps: 8,
     palette: [],
@@ -130,13 +130,29 @@ export type CreationDraft = {
   savedId?: string;
 };
 export type SavedCreation = CreationDraft & { id: string; chapter: number; updatedAt: string };
+const seedNotes: Record<number, number[]> = {
+  1: [60, 62, 64, 60],
+  3: [60, 62, 64, 60, 67, 65, 64, 60],
+  5: [60, 62, 64, 60, 64, 65, 71, 72],
+  6: [72, 71, 67, 72],
+  9: [67, 72, 71, 72],
+  10: [60, 62, 64, 60, 67, 69, 71, 67],
+};
+const seedChords: Record<number, string[]> = {
+  4: ["C", "Am", "F", "G"],
+  5: ["C", "Am", "F", "G", "Am", "F", "G", "C"],
+  7: ["C", "Am", "D", "G"],
+  8: ["Cmaj7", "Am7", "Fmaj7", "G7"],
+};
 export function freshCreation(chapter: number): CreationDraft {
   const t = CHAPTER_CREATIONS[chapter]!;
   return {
     title: t.title,
-    notes: t.palette.length
-      ? Array.from({ length: t.steps }, (_, i) => t.palette[i % Math.min(4, t.palette.length)]!)
-      : [],
+    notes:
+      seedNotes[chapter]?.slice() ??
+      (t.palette.length
+        ? Array.from({ length: t.steps }, (_, i) => t.palette[i % Math.min(4, t.palette.length)]!)
+        : []),
     rhythm:
       t.kind === "rhythm"
         ? [
@@ -144,9 +160,7 @@ export function freshCreation(chapter: number): CreationDraft {
             [2, 6],
           ]
         : [],
-    chords: t.chordOptions
-      ? Array.from({ length: t.kind === "rhythm" ? 1 : t.steps }, () => t.chordOptions![0]!)
-      : [],
+    chords: seedChords[chapter]?.slice() ?? [],
     tempo: 88,
   };
 }
@@ -175,7 +189,9 @@ export function validCreation(chapter: number, value: unknown): value is Creatio
         row.every((n) => Number.isInteger(n) && n >= 0 && n < t.steps),
     ) &&
     Array.isArray(d.chords) &&
-    d.chords.length === (t.chordOptions ? (t.kind === "rhythm" ? 1 : t.steps) : 0) &&
+    (chapter === 8
+      ? [1, 4].includes(d.chords.length)
+      : d.chords.length === (t.chordOptions ? t.steps : 0)) &&
     d.chords.every((id) => t.chordOptions!.includes(id))
   );
 }
@@ -192,39 +208,91 @@ export function creationPlan(
   const t = CHAPTER_CREATIONS[chapter]!;
   const gap = (60 / draft.tempo) * (t.kind === "rhythm" ? 0.5 : 1);
   const events: TeachingEvent[] = [];
+  const bars = t.kind === "rhythm" ? Math.max(1, draft.chords.length) : 1;
   if (t.kind === "rhythm") {
-    draft.rhythm.forEach((row, r) =>
-      row.forEach((i) =>
-        events.push({ at: i * gap, duration: 0.13, notes: [r ? 76 : 55], volume: 0.7 }),
-      ),
-    );
-    if (draft.chords[0])
-      events.push({
-        at: 0,
-        duration: gap * t.steps - 0.03,
-        notes: CREATION_CHORDS[draft.chords[0]]!,
-        volume: 0.25,
-      });
+    for (let bar = 0; bar < bars; bar++) {
+      const start = bar * t.steps;
+      draft.rhythm.forEach((row, r) =>
+        row.forEach((i) =>
+          events.push({ at: (start + i) * gap, duration: 0.13, notes: [r ? 76 : 55], volume: 0.7 }),
+        ),
+      );
+      const chord = draft.chords[bar];
+      if (chord)
+        events.push({
+          at: start * gap,
+          duration: gap * t.steps - 0.03,
+          notes: CREATION_CHORDS[chord]!,
+          volume: 0.25,
+        });
+    }
+    events.sort((a, b) => a.at - b.at);
   } else
     for (let i = 0; i < t.steps; i++) {
       const notes: number[] = [];
       if (draft.notes[i] !== undefined && draft.notes[i]! >= 0 && part !== "bass")
         notes.push(draft.notes[i]!);
       if (t.bass && part !== "upper") notes.push(t.bass[i]!);
-      if (draft.chords[i] && part !== "upper") notes.push(...CREATION_CHORDS[draft.chords[i]!]!);
+      if (draft.chords[i] && part !== "upper") {
+        const chord = draft.chords[i]!;
+        const bass: Record<string, number> = { C: 48, F: 53, G: 55, Am: 57, Dm: 50 };
+        if (chapter === 5) notes.push(bass[chord]!);
+        notes.push(...CREATION_CHORDS[chord]!);
+      }
       events.push({ at: i * gap, duration: gap * 0.9, notes, volume: 0.6 });
     }
   return {
     events,
-    duration: t.steps * gap,
-    steps: Array.from({ length: t.steps }, (_, i) => ({
+    duration: bars * t.steps * gap,
+    steps: Array.from({ length: bars * t.steps }, (_, i) => ({
       at: i * gap,
       duration: gap,
       label:
         t.kind === "rhythm"
-          ? `${Math.floor(i / 2) + 1}${i % 2 ? " &" : ""}`
+          ? `${bars > 1 ? draft.chords[Math.floor(i / t.steps)] + " · " : ""}${Math.floor((i % t.steps) / 2) + 1}${i % 2 ? " &" : ""}`
           : `${i + 1}. ${draft.chords[i] ?? (draft.notes[i] === -1 ? "Rest" : draft.notes[i] !== undefined ? noteName(draft.notes[i]!) : "")}`,
       notes: events.filter((e) => e.at === i * gap).flatMap((e) => e.notes),
     })),
   };
+}
+
+/** Bring a learner’s own work forward without modifying the source piece. */
+export function carryForward(
+  piece: SavedCreation,
+  chapter: number,
+  draft: CreationDraft,
+): CreationDraft | undefined {
+  let patch: Partial<CreationDraft>;
+  if (piece.chapter === 1 && [3, 5, 10].includes(chapter))
+    patch = { notes: [...piece.notes, ...draft.notes.slice(4)] };
+  else if (piece.chapter === 6 && chapter === 9) patch = { notes: piece.notes.slice() };
+  else if (piece.chapter === 4 && chapter === 5)
+    patch = { chords: [...piece.chords, ...draft.chords.slice(4)] };
+  else if (piece.chapter === 4 && chapter === 7)
+    patch = { chords: [...piece.chords.slice(0, 2), "D", "G"] };
+  else if (piece.chapter === 4 && chapter === 8)
+    patch = {
+      chords: piece.chords.map(
+        (chord) => ({ C: "Cmaj7", Am: "Am7", F: "Fmaj7", G: "G7" })[chord] ?? "",
+      ),
+    };
+  else if (piece.chapter === 2 && chapter === 8)
+    patch = { rhythm: piece.rhythm.map((row) => row.slice()) };
+  else return;
+  const copy = {
+    ...draft,
+    ...patch,
+    title: (piece.title + " · variation").slice(0, 80),
+    savedId: undefined,
+  };
+  return validCreation(chapter, copy) ? copy : undefined;
+}
+
+export function matchesPiece(left: CreationDraft, right: CreationDraft) {
+  return (
+    left.title === right.title &&
+    left.tempo === right.tempo &&
+    JSON.stringify([left.notes, left.chords, left.rhythm]) ===
+      JSON.stringify([right.notes, right.chords, right.rhythm])
+  );
 }

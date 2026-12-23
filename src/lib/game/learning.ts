@@ -1,6 +1,6 @@
 import { COURSE_UNITS, unitById, type CourseUnit } from "./course.ts";
 import type { CheckQuestion } from "./lessons.ts";
-import { generateRecallPair } from "./recall-gen.ts";
+import { generateRecallPair, RECALL_ROUNDS } from "./recall-gen.ts";
 
 export type UnitProgress = {
   /** Learn, try, question 1, question 2, summary. */
@@ -12,8 +12,15 @@ export type UnitProgress = {
   reviewCount: number;
   reviewing: boolean;
   assisted: boolean;
+  /** Pin the question generator and the current draw across reloads and updates. */
+  recallVersion?: 1 | 2;
+  recallRound?: number;
+  /** Draws advance even on early practice. Only due reviews advance reviewCount. */
+  nextRecallRound?: number;
   /** The generated pair used by a completed review, including after a reload. */
   completedReviewRound?: number;
+  /** An older save recorded answers that fit multiple different question pairs. */
+  legacyReviewUncertain?: boolean;
 };
 
 export const freshUnitProgress = (): UnitProgress => ({
@@ -25,7 +32,34 @@ export const freshUnitProgress = (): UnitProgress => ({
   reviewCount: 0,
   reviewing: false,
   assisted: false,
+  recallVersion: 2,
 });
+
+/** Start a new episode. A resumed review keeps its existing draw and generator. */
+export function startReviewProgress(
+  progress: UnitProgress,
+  review: boolean,
+  usedHelp: boolean,
+  hasPractical: boolean,
+): UnitProgress {
+  return {
+    ...progress,
+    step: review ? (hasPractical ? 1 : 2) : 0,
+    answers: {},
+    reviewing: review,
+    assisted: !review || usedHelp,
+    recallVersion: 2,
+    recallRound: review
+      ? (progress.nextRecallRound ?? progress.reviewCount % RECALL_ROUNDS)
+      : undefined,
+    completedReviewRound: undefined,
+    legacyReviewUncertain: undefined,
+  };
+}
+
+function currentRound(progress: UnitProgress) {
+  return (progress.recallRound ?? progress.nextRecallRound ?? progress.reviewCount) % RECALL_ROUNDS;
+}
 
 export function localDayKey(date = new Date()): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -35,20 +69,19 @@ export function localDayKey(date = new Date()): string {
  * The pair of recall checks a learner is actually served for this unit in
  * their current state — the single source the lesson screen renders, the
  * answer validator checks against, and the scheduler validates. First pass
- * (and any non-review revisit) serves the authored pair. During a review the
- * pair is generated for the unit's concept, seeded by the already-persisted
- * reviewCount, so it is fresh each round yet stable across a mid-review
- * refresh. Completed reviews retain that round for summaries and backups;
- * units without a generator keep their authored pair (see recall-gen.ts).
- * Pure in (unit, progress).
+ * (and any non-review revisit) serves the authored pair. Older active reviews
+ * used reviewCount as their seed. Never regrade an ambiguous historical pair.
  */
 export function servedChecks(unit: CourseUnit, progress: UnitProgress): CheckQuestion[] {
+  if (progress.step === 4 && progress.legacyReviewUncertain) return [];
   const round = progress.reviewing
-    ? progress.reviewCount
+    ? currentRound(progress)
     : progress.step === 4
       ? progress.completedReviewRound
       : undefined;
-  return round === undefined ? unit.checks : (generateRecallPair(unit.id, round) ?? unit.checks);
+  return round === undefined
+    ? unit.checks
+    : (generateRecallPair(unit.id, round, progress.recallVersion ?? 1) ?? unit.checks);
 }
 
 /** Finite, untimed steps; a revealed answer cannot be overwritten to inflate recall. */
@@ -77,7 +110,9 @@ export function advanceUnit(
 
   const first = !progress.completedAt;
   const due =
-    progress.nextReviewAt !== null && new Date(progress.nextReviewAt).getTime() <= now.getTime();
+    progress.reviewing &&
+    progress.nextReviewAt !== null &&
+    new Date(progress.nextReviewAt).getTime() <= now.getTime();
   const recalled = !progress.assisted && checks.every((q, i) => q.answer === progress.answers[i]);
   // Rereading or early repeats do not lengthen the review interval or farm review credit.
   const schedule = first || due;
@@ -88,17 +123,23 @@ export function advanceUnit(
         ? 1
         : Math.min(30, Math.max(3, progress.intervalDays * 2 + 1))
     : progress.intervalDays;
+  const completedReviewRound = progress.reviewing ? currentRound(progress) : undefined;
   return {
     ...progress,
     step: 4,
     reviewing: false,
-    completedReviewRound: progress.reviewing ? progress.reviewCount : undefined,
+    recallRound: undefined,
+    completedReviewRound,
+    nextRecallRound:
+      completedReviewRound === undefined
+        ? progress.nextRecallRound
+        : (completedReviewRound + 1) % RECALL_ROUNDS,
     completedAt: progress.completedAt ?? now.toISOString(),
     intervalDays,
     nextReviewAt: schedule
       ? new Date(now.getTime() + intervalDays * 864e5).toISOString()
       : progress.nextReviewAt,
-    reviewCount: progress.reviewCount + (!first && due ? 1 : 0),
+    reviewCount: Math.min(Number.MAX_SAFE_INTEGER, progress.reviewCount + (!first && due ? 1 : 0)),
   };
 }
 

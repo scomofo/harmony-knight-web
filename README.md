@@ -7,7 +7,7 @@ This is the web remake of [scomofo/harmony-knight](https://github.com/scomofo/ha
 ## Playable surface
 
 - **Onboarding** — one screen, an optional low/high listening example, and a direct start into the first lesson
-- **Home** — one recommended next or unfinished lesson, weekly learning days without a daily streak, lesson recall when due, and access to note practice. Focus mode collapses optional game challenges and hides score counters.
+- **Home** — resume an unfinished lesson, start a short daily session or pick a scheduled review. Replay the latest piece, open the collection, or go directly to note practice. Focus mode folds optional challenges and achievements.
 - **Learning path** — 45 focused lessons across 11 chapters, with 90 recall questions. Each lesson has Learn → Try it → Recall → Done steps, user-controlled audio where relevant, practical tasks, and explanations after each answer. All teaching is open regardless of game grade. `/lesson/:level?unit=<stable-id>` links to an exact lesson; level remains zero-based for existing links.
 - **Practice** — treble and bass staff + Figurenotes, written sharps, landmark notes (Bass F, Middle C, Treble G), spaced repetition, saved weak-note focus, due-review rounds, pause/resume and optional Fever Mode
 - **Strike** — realtime named-lane highway
@@ -101,12 +101,31 @@ fragments do not assess complete SATB scores, full species compositions or music
   new settings receive defaults. New users' note-practice sessions default to three minutes.
 - Course progress is device-local. It has no account, cross-device sync or push notifications.
 
+## Daily practice and My music
+
+- Finish Pitch to compare C–D–E–C with C–D–E–D and save a named Lantern Call. Saving from a lesson creates a separate piece. It leaves the chapter editor draft and the course examples intact.
+- After any completed lesson, Home offers three short steps. Recall a concept, try a new example and make a musical choice. Choose a goal to practise by ear, read a staff or fit a chord to a melody note. A session retains its goal, prompts, shown clues and first answers through a reload on the same local day.
+- On another day a saved four-note melody can return beside a version with a changed ending. The order is seeded by day and session. These visits alternate with concept practice. Each short session is optional and leaves scheduled review intervals and game grades alone.
+- A full review becomes due after 24 hours. Home prioritises due topics with missed or supported answers and lets the learner choose another. New draws rotate on early attempts too. Seventeen lessons use generated written questions. The other 28 rotate a new scenario alongside an original question. Practical tasks and written pairs use versioned draws. Where an older answer fits multiple possible reviews, the save retains it and omits a score.
+- Playback evidence means the app finished playing the required clips. It cannot confirm speaker output, hearing or singing. Partial playback, zero volume, silent work and hints can still complete the activity. They do not earn independent listening credit or extend the due interval.
+- In later editors, import your melody, chord choices, groove or upper voice when the destination palette supports it. Compare the example and the original. New seventh-chord projects play the groove across four bars. Earlier one-bar projects remain editable.
+- Practice insights live in the existing browser save and its export. Lesson completions and practice days have separate indicators. The first new practical check or daily transfer on local days 1–7 after starting Pitch records a return. The first delayed daily pitch pair records the audio or visual path separately. A page view, saving a piece or answering the warm-up alone cannot trigger that return. No measurements are sent to a server.
+
+### Checking whether the new flow helps
+
+Use a consenting trial with two groups, both on the corrected save and assessment code. Compare the new music invitation with the same lesson without the invitation. Count each first-time Pitch starter once, including learners who skip the invitation. Wait seven complete local days before counting a cohort. Compare the share returning for a new check on days 1–7, then compare first-try independent pitch results per starter and per attempted audio pair. Report visual practice separately. Check for declines in first-lesson completion and for missing saves. Device-local counters alone cannot estimate retention across learners.
+
 ## Optional game progression
 
 Game grades remain separate from lesson completion. The existing 11 grades (0–10) unlock
 skill drills through rolling windows of relevant answers at 80–92% accuracy. Teaching can
 be explored without grinding those trials. Grades, note reviews, daily challenges and games
-remain accessible in the home screen's expandable training hall.
+remain accessible in the home screen's expandable training hall. Course lessons can open
+related studies in unranked mode. Mixed practice includes those studies. Grade 1 requires
+three correct standard-notation reads of newly introduced pitches, including Bass F.
+Grade 2 requires three correct rhythm identifications and three successful tap runs.
+Grades 3 and 4 require both of their subject areas. Corrections and guided turns are
+excluded from independent trials. Grade 0 welcomes colour matching as an introduction.
 
 The duel practises a simplified first-species fragment. Its first attempted answer per turn
 determines accuracy, answer points and grade credit; corrections still complete the phrase.
@@ -155,6 +174,11 @@ npm test
 npm run typecheck
 npm run build
 ```
+
+With the dev server running, `npm run test:learning-flow` checks a sound-enabled desktop
+lesson and `npm run test:return-flow` checks two local days of muted mobile practice.
+Pass the actual local URL after `--` when using another port. Set `HARMONY_BROWSER_PATH`
+to use an installed Chromium executable.
 
 Dev server binds `0.0.0.0:8086`. Production preview uses `npm run preview`.
 

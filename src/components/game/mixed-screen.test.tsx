@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { MixedScreen } from "./mixed-screen";
 import { useGameStore } from "@/lib/game/store";
 import { playRhythmPattern } from "@/lib/game/audio";
@@ -37,6 +37,7 @@ it("lets a touch learner hear the mixed rhythm before answering", () => {
   useGameStore.getState().resetProgress();
   useGameStore.setState({ gradeLevel: 2 });
   render(<MixedScreen />);
+  vi.useFakeTimers();
   // At grade 2 a bag contains one listening question and one rhythm question.
   const answerButton = () => screen.getByRole("button", { name: /^1/ });
   if (!screen.queryByText(/Which rhythm did you hear/)) {
@@ -50,6 +51,7 @@ it("lets a touch learner hear the mixed rhythm before answering", () => {
   fireEvent.click(hear);
   expect(playRhythmPattern).toHaveBeenCalledWith(expect.any(Array), RHYTHM_BPM);
   expect(useGameStore.getState().mastery.rhythm).toBeUndefined();
+  vi.advanceTimersByTime(3000);
   fireEvent.click(answerButton());
   expect(useGameStore.getState().mastery.rhythm?.attempts).toBe(1);
 });

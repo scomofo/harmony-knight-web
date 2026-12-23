@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Pause, Play, Volume2 } from "lucide-react";
-import { playChosenNote, playLevelUp, playMidi, playSuccess } from "@/lib/game/audio";
+import { playChosenNote, playLevelUp, playMidi, playSuccess, stopTones } from "@/lib/game/audio";
 import { figureNoteColor, figureNoteShape, noteName } from "@/lib/game/music";
 import { PracticeQuestionEngine } from "@/lib/game/practice";
 import { noteReviewPlan } from "@/lib/game/review";
@@ -31,7 +31,7 @@ export function PracticeScreen({ mode }: { mode?: string }) {
   const review = mode === "review";
   const finite = focus || review;
   const store = useGameStore();
-  // Keep the pool stable through mistakes and grade changes; refresh it on restart.
+  // Never replace a note while the learner is correcting it. Refresh after promotion.
   const [setup, setSetup] = useState(() => prepareSession(mode));
   const engineRef = useRef(new PracticeQuestionEngine());
   const questionStartRef = useRef(Date.now());
@@ -40,9 +40,18 @@ export function PracticeScreen({ mode }: { mode?: string }) {
   const [options, setOptions] = useState<number[]>([]);
   const [feedback, setFeedback] = useState<"correct" | "wrong" | null>(null);
   const [assisted, setAssisted] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [usedColors, setUsedColors] = useState(false);
+  const [guidedCount, setGuidedCount] = useState(0);
+  const [bassReads, setBassReads] = useState(0);
+  const canReadStaff = store.confidence >= 0.92;
+  const silent = store.settings.muted || store.settings.masterVolume <= 0;
+  const guided = usedColors || !canReadStaff;
+  useEffect(() => {
+    if (!canReadStaff && !feedback && !paused) setUsedColors(true);
+  }, [canReadStaff, feedback, paused]);
   const [session, setSession] = useState({ total: 0, correct: 0, points: 0, completed: 0 });
   const [summary, setSummary] = useState(false);
-  const [paused, setPaused] = useState(false);
   const [leveled, setLeveled] = useState<number | null>(null);
   const [elapsed, setElapsed] = useState(0);
 
@@ -53,6 +62,7 @@ export function PracticeScreen({ mode }: { mode?: string }) {
     setOptions(engine.answerOptions.map((n) => n.midi));
     setFeedback(null);
     setAssisted(engine.questionHadError);
+    setUsedColors(useGameStore.getState().confidence < 0.92);
     acceptingRef.current = true;
     questionStartRef.current = Date.now();
   }, []);
@@ -65,11 +75,13 @@ export function PracticeScreen({ mode }: { mode?: string }) {
     engineRef.current = engine;
     nextQuestion();
     return () => {
+      stopTones();
       acceptingRef.current = false;
     };
   }, [setup, finite, nextQuestion]);
 
   const endSession = useCallback(() => {
+    stopTones();
     acceptingRef.current = false;
     setSummary(true);
   }, []);
@@ -103,25 +115,24 @@ export function PracticeScreen({ mode }: { mode?: string }) {
   }, []);
 
   useEffect(() => {
-    if (
-      target == null ||
-      feedback ||
-      paused ||
-      summary ||
-      store.confidence >= 0.5 ||
-      store.settings.muted
-    )
+    if (target == null || feedback || paused || summary || store.confidence >= 0.5 || silent)
       return;
     const id = window.setTimeout(() => playMidi(target, 0.7, 0.55), 180);
     return () => window.clearTimeout(id);
-  }, [target, feedback, paused, summary, store.confidence, store.settings.muted]);
+  }, [target, feedback, paused, summary, store.confidence, silent]);
 
   const answer = (midi: number) => {
     if (!acceptingRef.current || paused || summary || target == null) return;
     acceptingRef.current = false;
     const result = engineRef.current.recordAnswer({ midi });
     const state = useGameStore.getState();
-    if (result.updatedSRItem) state.updateSRItem(result.updatedSRItem);
+    // Supported reads can bring a missed note forward, never push a due review away.
+    if (result.updatedSRItem && (!guided || setup.grade === 0 || !result.isCorrect))
+      state.updateSRItem(result.updatedSRItem);
+    if (result.firstAttempt) {
+      if (guided) setGuidedCount((n) => n + 1);
+      else if (target === 53 && result.isCorrect) setBassReads((n) => n + 1);
+    }
     // Once the answer has been shown, corrections train memory but are not new evidence.
     const outcome = result.firstAttempt
       ? state.recordPractice({
@@ -129,6 +140,8 @@ export function PracticeScreen({ mode }: { mode?: string }) {
           correct: result.isCorrect,
           responseMs: Date.now() - questionStartRef.current,
           topicId: "note-reading-c4-b4",
+          sessionGrade: setup.grade,
+          guided: guided && setup.grade > 0,
         })
       : null;
     const completed = session.completed + Number(result.isCorrect);
@@ -139,10 +152,13 @@ export function PracticeScreen({ mode }: { mode?: string }) {
       points: s.points + (outcome?.points ?? 0),
       completed,
     }));
-    playChosenNote(midi, result.isCorrect, target);
-    if (outcome?.fever && result.isCorrect) playSuccess();
+    if (!silent) {
+      stopTones();
+      playChosenNote(midi, result.isCorrect, target);
+      if (outcome?.fever && result.isCorrect) playSuccess();
+    }
     if (outcome?.leveledUp) {
-      playLevelUp();
+      if (!silent) playLevelUp();
       setLeveled(outcome.newGrade);
     }
     if (recovery) state.finishRecoveryIfDone(completed);
@@ -155,6 +171,11 @@ export function PracticeScreen({ mode }: { mode?: string }) {
       (finite && engineRef.current.isQueueExhausted)
     ) {
       endSession();
+      return;
+    }
+    if (feedback === "correct" && setup.grade !== useGameStore.getState().gradeLevel) {
+      if (finite) endSession();
+      else setSetup(prepareSession(mode));
       return;
     }
     if (engineRef.current.isQueueExhausted) {
@@ -176,7 +197,7 @@ export function PracticeScreen({ mode }: { mode?: string }) {
         )
       )
         return;
-      if (e.code === "Space") {
+      if (e.code === "Space" && !silent) {
         e.preventDefault();
         if (target != null) playMidi(target);
         return;
@@ -200,6 +221,8 @@ export function PracticeScreen({ mode }: { mode?: string }) {
     setTarget(null);
     setLeveled(null);
     setElapsed(0);
+    setGuidedCount(0);
+    setBassReads(0);
     setSetup(prepareSession(mode));
   };
 
@@ -212,7 +235,9 @@ export function PracticeScreen({ mode }: { mode?: string }) {
         ? "Due reviews"
         : "Practice";
   const roundDone =
-    (finite && engineRef.current.isQueueExhausted) ||
+    (finite &&
+      (engineRef.current.isQueueExhausted ||
+        (feedback === "correct" && setup.grade !== store.gradeLevel))) ||
     (recovery && session.completed >= BROKEN_BLADE_LENGTH);
 
   if (setup.targets.length === 0) {
@@ -257,6 +282,7 @@ export function PracticeScreen({ mode }: { mode?: string }) {
             size="sm"
             disabled={summary}
             onClick={() => {
+              stopTones();
               acceptingRef.current = paused && feedback === null;
               questionStartRef.current = Date.now();
               setPaused(!paused);
@@ -289,13 +315,20 @@ export function PracticeScreen({ mode }: { mode?: string }) {
                 {assisted ? "Try that note again · unscored correction" : "What note is this?"}
               </p>
               {target != null ? (
-                <Staff midi={target} confidence={store.confidence} revealName={feedback !== null} />
+                <Staff
+                  midi={target}
+                  confidence={store.confidence}
+                  revealName={feedback !== null}
+                  silent={silent}
+                />
               ) : null}
               <div role="status" aria-live="polite" className="mt-3 text-center text-sm">
                 {feedback === "wrong" && target != null ? (
                   <p className="text-[var(--color-ember)]">
-                    This is {noteName(target)}. Listen and compare it with your answer, then try
-                    again.
+                    This is {noteName(target)}.{" "}
+                    {silent
+                      ? "Compare it with your answer, then try again."
+                      : "Listen and compare it with your answer, then try again."}
                   </p>
                 ) : feedback === "correct" ? (
                   <p className="text-[var(--color-harmony)]">
@@ -309,6 +342,7 @@ export function PracticeScreen({ mode }: { mode?: string }) {
                 <Button
                   variant="ghost"
                   size="sm"
+                  disabled={silent}
                   onClick={() => target != null && playMidi(target)}
                 >
                   <Volume2 className="size-4" />
@@ -335,9 +369,23 @@ export function PracticeScreen({ mode }: { mode?: string }) {
               </Button>
             ) : (
               <p className="text-center text-sm text-[var(--color-subtle)]">
-                Keys 1–4 answer · Space or tap the staff to hear the tone.
+                Keys 1–{options.length} answer
+                {silent ? "." : " · Space or tap the staff to hear the tone."}
               </p>
             )}
+            {setup.grade >= 1 && guided ? (
+              <div className="space-y-2 text-sm text-[var(--color-muted)]">
+                <p>
+                  Color and shape practice earns points. For an independent staff read, try a fresh
+                  note without the color cue.
+                </p>
+                {!canReadStaff ? (
+                  <Button variant="secondary" onClick={() => store.setConfidence(1)}>
+                    Use standard notation
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
             <ConfidenceSlider />
           </>
         )}
@@ -360,6 +408,15 @@ export function PracticeScreen({ mode }: { mode?: string }) {
           streak={store.currentStreak}
           accuracyLabel="First try"
           weakNotes={store.weakNotesMidi}
+          details={
+            <p>
+              {session.total - guidedCount} first tries in standard notation · {guidedCount} with
+              visual support.
+              {bassReads > 0
+                ? ` You found Bass F without color ${bassReads === 1 ? "once" : `${bassReads} times`}.`
+                : ""}
+            </p>
+          }
           leveledUp={leveled != null}
           newGrade={leveled ?? undefined}
           onAgain={restart}

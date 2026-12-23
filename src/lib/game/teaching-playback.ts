@@ -1,5 +1,5 @@
 import type { ActivityTask, ListeningSound } from "./activities.ts";
-import type { LessonExample } from "./lessons.ts";
+import { RHYTHM_BEATS, type LessonExample } from "./lessons.ts";
 import { noteName } from "./music.ts";
 
 export type TeachingEvent = {
@@ -9,6 +9,8 @@ export type TeachingEvent = {
   volume?: number;
   timbre?: ListeningSound["timbre"];
   click?: "accent" | "quiet";
+  /** Let the fundamental sustain to the written release rather than decay immediately. */
+  sustain?: boolean;
 };
 export type TeachingStep = { at: number; duration: number; label: string; notes: number[] };
 export type TeachingPlan = { events: TeachingEvent[]; steps: TeachingStep[]; duration: number };
@@ -46,6 +48,25 @@ export function soundPlan(sounds: ListeningSound[]): TeachingPlan {
     })),
   );
 }
+/** Hold the bass under moving notes and tie a suspension through its bass change. */
+function lineEvents(notes: number[], gap: number, lower: boolean, tiePreparation = false) {
+  const events: TeachingEvent[] = [];
+  for (let i = 0; i < notes.length; i++) {
+    let end = i + 1;
+    if (lower) while (end < notes.length && notes[end] === notes[i]) end++;
+    else if (tiePreparation && i === 0 && notes[0] === notes[1]) end = 2;
+    events.push({
+      at: i * gap,
+      duration: (end - i) * gap - 0.03,
+      notes: [notes[i]!],
+      sustain: true,
+      volume: lower ? 0.55 : 0.8,
+    });
+    i = end - 1;
+  }
+  return events;
+}
+
 export function examplePlan(example: LessonExample): TeachingPlan {
   if (example.mode === "timbre")
     return soundPlan([{ midi: example.notes[0] as number, timbre: example.timbre }]);
@@ -55,6 +76,20 @@ export function examplePlan(example: LessonExample): TeachingPlan {
       : example.mode === "chord"
         ? [example.notes as number[]]
         : (example.notes as number[]).map((n) => [n]);
+  if (example.rhythm) {
+    const { values, bpm } = example.rhythm;
+    let at = 0;
+    const steps = values.map((label, i) => {
+      const duration = RHYTHM_BEATS[label] * (60 / bpm);
+      const step = { at, duration, notes: chords[i]!, label };
+      at += duration;
+      return step;
+    });
+    return plan(
+      steps.map(({ at, duration, notes }) => ({ at, duration, notes, sustain: true })),
+      steps,
+    );
+  }
   const gap =
     example.mode === "progression"
       ? 0.85
@@ -65,13 +100,32 @@ export function examplePlan(example: LessonExample): TeachingPlan {
       : example.mode === "progression"
         ? 0.8
         : (example.sequence?.duration ?? (chords.length > 5 ? 0.32 : 0.5));
+  const events = example.tieRepeated
+    ? [
+        ...lineEvents(
+          chords.map((c) => c[0]!),
+          gap,
+          true,
+        ),
+        ...lineEvents(
+          chords.map((c) => c[1]!),
+          gap,
+          false,
+          example.tieRepeated === "both",
+        ),
+      ]
+    : chords.map((notes, i) => ({ at: i * gap, duration, notes, volume: example.volumes?.[i] }));
   return plan(
-    chords.map((notes, i) => ({ at: i * gap, duration, notes, volume: example.volumes?.[i] })),
+    events,
     chords.map((notes, i) => ({
       at: i * gap,
-      duration: i < chords.length - 1 ? Math.min(gap, duration + 0.03) : duration + 0.03,
+      duration: example.tieRepeated
+        ? gap
+        : i < chords.length - 1
+          ? Math.min(gap, duration + 0.03)
+          : duration + 0.03,
       notes,
-      label: notes.map((n) => noteName(n)).join(" · "),
+      label: notes.map((n) => example.spellings?.[n] ?? noteName(n)).join(" · "),
     })),
   );
 }
@@ -90,6 +144,10 @@ export function activityPlan(
       label: task.title,
       mode: "progression",
       notes: [...(task.context ?? []), draft[0]!],
+      spellings: {
+        ...task.referenceLabels,
+        ...Object.fromEntries(task.choices.map((choice) => [choice.midi, choice.label])),
+      },
     });
   if (task.kind === "rhythm") {
     const stepSeconds = (60 / 72) * task.stepBeats;
@@ -110,6 +168,7 @@ export function activityPlan(
             at: column * stepSeconds,
             duration: ((attacks[i + 1] ?? task.labels.length) - column) * stepSeconds - 0.02,
             notes: [r ? 55 : 67],
+            sustain: true,
             volume: 0.65,
           }),
         );
@@ -138,22 +197,9 @@ export function activityPlan(
       }),
     );
   } else {
-    const line = (notes: number[], lower: boolean) => {
-      for (let i = 0; i < notes.length; i++) {
-        let end = i + 1;
-        if (lower) while (end < notes.length && notes[end] === notes[i]) end++;
-        else if (task.rule === "suspension" && i === 0 && notes[0] === notes[1]) end = 2;
-        events.push({
-          at: i * gap,
-          duration: (end - i) * gap - 0.03,
-          notes: [notes[i]!],
-          volume: lower ? 0.55 : 0.8,
-        });
-        i = end - 1;
-      }
-    };
-    if (part !== "bass" || melodic) line(upper, false);
-    if (!melodic && part !== "upper") line(task.bass, true);
+    if (part !== "bass" || melodic)
+      events.push(...lineEvents(upper, gap, false, task.rule === "suspension"));
+    if (!melodic && part !== "upper") events.push(...lineEvents(task.bass, gap, true));
   }
   return plan(
     events,
@@ -162,7 +208,9 @@ export function activityPlan(
       duration: gap,
       label: `${i + 1}. ${task.positions[i]}`,
       notes:
-        melodic || part === "upper" ? [n] : part === "bass" ? [task.bass[i]!] : [task.bass[i]!, n],
+        melodic || part === "upper"
+          ? [n]
+          : [...(task.chords?.[i] ?? [task.bass[i]!]), ...(part === "bass" ? [] : [n])],
     })),
   );
 }

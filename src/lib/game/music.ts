@@ -284,6 +284,9 @@ export function keySignatureAccidentals(key: (typeof KEYS)[number]): string[] {
  * signature matches or differs by one accidental. The tonic is not included.
  */
 export function closelyRelatedKeys(tonic: string): string[] {
+  // At the enharmonic seam use a fifth in the same written key family.
+  if (tonic === "F#") return ["C# major", "B major", "D# minor", "A# minor", "G# minor"];
+  if (tonic === "Db") return ["Ab major", "Gb major", "Bb minor", "F minor", "Eb minor"];
   const i = CIRCLE_OF_FIFTHS.indexOf(tonic);
   if (i < 0) return [];
   const right = CIRCLE_OF_FIFTHS[(i + 1) % 12]!; // dominant — one sharp more
@@ -297,6 +300,35 @@ export function closelyRelatedKeys(tonic: string): string[] {
     relativeMinor(right),
     relativeMinor(left),
   ];
+}
+
+/** Spell all eight degrees from the signature, including E# in F# major. */
+export function majorScaleNames(tonic: string): string[] {
+  const key = KEYS.find((k) => k.tonic === tonic);
+  if (!key) throw new Error(`Unknown major key: ${tonic}`);
+  const letters = "CDEFGAB";
+  const start = letters.indexOf(tonic[0]!);
+  const accidentals = keySignatureAccidentals(key);
+  return Array.from({ length: 8 }, (_, i) => {
+    const letter = letters[(start + i) % 7]!;
+    return accidentals.find((acc) => acc.startsWith(letter)) ?? letter;
+  });
+}
+
+/** Four voices in C major. The leading tone rises to C5 over both I and vi. */
+export function cadenceVoicing(degree: number): number[] {
+  switch (degree) {
+    case 0:
+      return [48, 64, 67, 72];
+    case 3:
+      return [53, 60, 65, 69];
+    case 4:
+      return [55, 62, 67, 71];
+    case 5:
+      return [57, 60, 64, 72];
+    default:
+      throw new Error(`Unsupported cadence degree: ${degree}`);
+  }
 }
 
 export const MAJOR_SCALE = [0, 2, 4, 5, 7, 9, 11, 12] as const;

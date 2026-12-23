@@ -1,5 +1,5 @@
 import type { AppRoute } from "./curriculum.ts";
-import { diatonicTriad, voiceNear } from "./music.ts";
+import { cadenceVoicing } from "./music.ts";
 
 export type LessonExample = {
   label: string;
@@ -10,6 +10,12 @@ export type LessonExample = {
   timbre?: "Warm" | "Hollow" | "Bright" | "Reed";
   /** Relative loudness for each note in a sequence. */
   volumes?: number[];
+  /** Keep note spelling consistent with the lesson's score and explanation. */
+  spellings?: Record<number, string>;
+  rhythm?: { values: RhythmValue[]; bpm: number };
+  /** Consecutive equal pitches in a voice sound from a single attack. */
+  tieRepeated?: "both" | "bass";
+  comparison?: LessonExample;
   /** Optional sequence timing in seconds, with labels for individual replay buttons. */
   sequence?: { gap: number; duration: number; noteLabels?: string[] };
 };
@@ -47,6 +53,7 @@ export type LessonVisual = { caption: string; alt: string } & (
   | {
       /** Notes at their staff positions, in Figurenotes colour, letter names underneath. */
       kind: "staff";
+      neutral?: boolean;
       /** "grand" draws treble and bass staves with middle C on its own ledger line between them. */
       clef: "treble" | "bass" | "grand";
       /** A number is one note; an array is a chord stacked in one column. */
@@ -118,10 +125,11 @@ export type Lesson = {
   drill: { to: AppRoute; label: string; why: string };
 };
 
-const I = voiceNear(diatonicTriad(60, 0), 65);
-const IV = voiceNear(diatonicTriad(60, 3), 65);
-const V = voiceNear(diatonicTriad(60, 4), 65);
-const vi = voiceNear(diatonicTriad(60, 5), 65);
+const I = cadenceVoicing(0);
+const IV = cadenceVoicing(3);
+const V = cadenceVoicing(4);
+const vi = cadenceVoicing(5);
+const durationValues: RhythmValue[] = ["whole", "half", "quarter", "eighth"];
 
 /**
  * The reference layer. Section bodies here are preserved as the optional
@@ -273,15 +281,16 @@ export const LESSONS: Lesson[] = [
     sections: [
       {
         heading: "Note values",
-        body: "A whole note lasts 4 beats — arms stretched wide. A half note lasts 2 — hands at the waist. A quarter note is 1 beat — a clap. An eighth note is half a beat — a finger tap, two per clap.",
+        body: "In 4/4 a whole note lasts 4 beats. Stretch both arms wide. A half note lasts 2 beats. Put your hands at your waist. Clap once for a quarter note, then tap two eighth notes in the same time.",
         example: {
           label: "Whole, half, quarter, eighth",
-          notes: [60, 60, 60, 60],
+          notes: durationValues.map(() => 60),
+          rhythm: { values: durationValues, bpm: 120 },
           mode: "sequence",
         },
         visual: {
           kind: "rhythm",
-          values: ["whole", "half", "quarter", "eighth"],
+          values: durationValues,
           caption:
             "Whole, half, quarter, eighth. Each is half as long as the one before. Beats are counted underneath.",
           alt: "Four note values in a row: a hollow whole note worth 4 beats, a hollow half note with a stem worth 2, a filled quarter note worth 1, and a filled eighth note with a flag worth half a beat.",
@@ -488,6 +497,7 @@ export const LESSONS: Lesson[] = [
         },
         example: {
           label: "A blend, then a clash",
+          spellings: { 61: "Db4" },
           notes: [
             [60, 64],
             [60, 61],
@@ -516,6 +526,7 @@ export const LESSONS: Lesson[] = [
         },
         example: {
           label: "Major, minor, diminished, augmented on C",
+          spellings: { 63: "Eb4", 66: "Gb4" },
           notes: [
             [60, 64, 67],
             [60, 63, 67],
@@ -586,38 +597,33 @@ export const LESSONS: Lesson[] = [
         body: "At a phrase ending, V to I is an authentic cadence (often called perfect in UK terminology). A perfect authentic cadence specifically requires both chords in root position and the tonic in the top voice of I; other V–I endings are imperfect authentic. IV to I is plagal. These describe musical context, not just any two adjacent chords.",
         visual: {
           kind: "staff",
-          clef: "treble",
-          notes: [
-            [67, 71, 74],
-            [60, 64, 67],
-            [65, 69, 72],
-            [60, 64, 67],
-          ],
+          clef: "grand",
+          notes: [V, I, IV, I],
           labels: ["V", "I", "IV", "I"],
           gaps: ["authentic", "", "plagal"],
           caption:
-            "Two endings. V to I is the authentic cadence, the strongest close. IV to I is plagal, the 'amen' ending.",
-          alt: "Two chord pairs: G B D moving to C E G, labelled V to I, and F A C moving to C E G, labelled IV to I.",
+            "The perfect authentic cadence moves from root-position V to root-position I and ends on C in the top voice. IV to I gives a plagal ending.",
+          alt: "G D G B moves to C E G C, a perfect authentic cadence. F C F A moves to C E G C, a plagal cadence.",
         },
-        example: { label: "Perfect: V to I", notes: [V, I], mode: "progression" },
+        example: {
+          label: "Perfect authentic cadence · V to I",
+          notes: [V, I],
+          mode: "progression",
+          comparison: { label: "Plagal cadence · IV to I", notes: [IV, I], mode: "progression" },
+        },
       },
       {
         heading: "Half and deceptive",
         body: "Stopping on V is a half cadence — a comma; the phrase is not finished. V to vi is the deceptive cadence — you expect home and get the relative minor instead.",
         visual: {
           kind: "staff",
-          clef: "treble",
-          notes: [
-            [60, 64, 67],
-            [67, 71, 74],
-            [67, 71, 74],
-            [57, 60, 64],
-          ],
+          clef: "grand",
+          notes: [I, V, V, vi],
           labels: ["I", "V", "V", "vi"],
           gaps: ["half", "", "deceptive"],
           caption:
             "Stopping on V is a half cadence, a comma. V moving to vi instead of I is the deceptive cadence: the bass rises one step to A and the chord turns minor.",
-          alt: "Two chord pairs: C E G to G B D, labelled I to V, a half cadence; and G B D to A C E, labelled V to vi, a deceptive cadence.",
+          alt: "C E G C to G D G B, a half cadence. G D G B to A C E C, a deceptive cadence with the bass rising from G to A.",
         },
         example: { label: "Deceptive: V to vi", notes: [V, vi], mode: "progression" },
       },
@@ -838,6 +844,7 @@ export const LESSONS: Lesson[] = [
         body: "Borrow a chord from the parallel minor, or slide a bass note by a semitone, and a plain progression gains shadow. The Neapolitan — a major chord on the flattened second — is a classic pre-dominant surprise.",
         example: {
           label: "Neapolitan (Db) to V to I",
+          spellings: { 61: "Db4", 68: "Ab4" },
           notes: [
             [61, 65, 68],
             [55, 59, 62],

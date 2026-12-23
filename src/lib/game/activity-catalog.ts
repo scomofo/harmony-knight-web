@@ -1,4 +1,4 @@
-import { noteName } from "./music.ts";
+import { cadenceVoicing, noteName } from "./music.ts";
 import type {
   ChordTask,
   HarmonyListeningTask,
@@ -28,7 +28,7 @@ const chord = (
   kind: "chord",
   id,
   title,
-  instruction: `Build ${title}. Choose ${solution.length} notes from the palette. The octave numbers show exactly where each note should sit, so you can focus on the chord shape.`,
+  instruction: `Build ${title}. Choose ${solution.length} notes in close position, starting on the lowest available root.${id === "pac" ? " Double the root at the top." : ""}`,
   hint,
   explanation: hint,
   choices: pool,
@@ -36,6 +36,14 @@ const chord = (
   initial: [[]],
   context,
 });
+function inversion(id: string, title: string, solution: number[], bass: string): ChordTask {
+  const hint = `Keep ${bass} in the bass and include C, E and G once each. Either close or open spacing works.`;
+  return {
+    ...chord(id, title, solution, hint, choices([60, 64, 67, 72, 76])),
+    openSpacing: true,
+    instruction: `Build ${title}. Use each chord member once. The lowest note determines the inversion. Open spacing is welcome.`,
+  };
+}
 const harmonyListen = (
   id: string,
   title: string,
@@ -89,7 +97,17 @@ const voice = (
   solution: number[],
   instruction: string,
   options: Partial<
-    Pick<VoiceTask, "choices" | "positions" | "chords" | "initial" | "hideReference" | "transformation">
+    Pick<
+      VoiceTask,
+      | "choices"
+      | "positions"
+      | "chords"
+      | "initial"
+      | "hideReference"
+      | "transformation"
+      | "keepOpeningOctave"
+      | "staffTargets"
+    >
   > = {},
 ): VoiceTask => ({
   kind: "voice",
@@ -119,7 +137,7 @@ export const LESSON_ACTIVITIES: Record<string, LessonActivity> = {
         "exact",
         [48, 48, 48],
         [69, 71, 72],
-        "Choose A4, B4, C5: letter names repeat after G.",
+        "Starting just above G4, build the next three natural notes in ascending order.",
         {
           choices: choices(
             [...new Set([...[69, 71, 72], 60, 61, 66])].sort((a, b) => a - b),
@@ -141,14 +159,15 @@ export const LESSON_ACTIVITIES: Record<string, LessonActivity> = {
         "exact",
         [48, 48, 48],
         [64, 65, 67],
-        "Build E4 F4 G4 — the three notes this unit's step pattern uses. Each neighbouring staff line or space advances one letter.",
+        "Identify the three treble notes from left to right. Count lines and spaces from the bottom.",
         {
           choices: choices(
             [...new Set([...[64, 65, 67], 60, 61, 66])].sort((a, b) => a - b),
             { 63: "Eb4" },
           ),
           hideReference: true,
-          positions: ["Note 1", "Note 2", "Note 3"],
+          positions: ["Treble, line 1", "Treble, space 1", "Treble, line 2"],
+          staffTargets: [64, 65, 67],
           initial: [[60, 60, 60]],
         },
       ),
@@ -163,14 +182,15 @@ export const LESSON_ACTIVITIES: Record<string, LessonActivity> = {
         "exact",
         [48, 48, 48],
         [60, 67, 53],
-        "Choose middle C (C4), treble G (G4), bass F (F3). These are anchors, not a rising melody.",
+        "Read the three landmarks from left to right. Pay attention to the clef and the exact octave.",
         {
           choices: choices(
             [...new Set([...[60, 67, 53], 60, 61, 66])].sort((a, b) => a - b),
             { 63: "Eb4" },
           ),
           hideReference: true,
-          positions: ["Note 1", "Note 2", "Note 3"],
+          positions: ["Ledger line between staves", "Treble, line 2", "Bass, line 4"],
+          staffTargets: [60, 67, 53],
           initial: [[60, 60, 60]],
         },
       ),
@@ -185,7 +205,7 @@ export const LESSON_ACTIVITIES: Record<string, LessonActivity> = {
         "exact",
         [48, 48, 48],
         [64, 65, 67],
-        "Build E4 F4 G4. E to F is a half step; F to G is a whole step.",
+        "Start on E4, rise one half step, then rise a whole step.",
         {
           choices: choices(
             [...new Set([...[64, 65, 67], 60, 61, 66])].sort((a, b) => a - b),
@@ -207,7 +227,7 @@ export const LESSON_ACTIVITIES: Record<string, LessonActivity> = {
         "exact",
         [48, 48, 48, 48, 48, 48, 48, 48],
         [60, 62, 64, 65, 67, 69, 71, 72],
-        "Build C D E F G A B C. E\u2013F and B\u2013C are the half steps.",
+        "Build one ascending octave of C major from middle C. Use each letter once before returning to C.",
         {
           choices: choices(
             [...new Set([...[60, 62, 64, 65, 67, 69, 71, 72], 60, 61, 66])].sort((a, b) => a - b),
@@ -238,7 +258,7 @@ export const LESSON_ACTIVITIES: Record<string, LessonActivity> = {
         "exact",
         [48, 48, 48, 48, 48, 48, 48, 48],
         [67, 69, 71, 72, 74, 76, 78, 79],
-        "Build G A B C D E F-sharp G. The key signature changes F to F-sharp.",
+        "Build one ascending octave of G major from G4. Apply the one sharp in its signature.",
         {
           choices: choices(
             [...new Set([...[67, 69, 71, 72, 74, 76, 78, 79], 60, 61, 66])].sort((a, b) => a - b),
@@ -269,7 +289,7 @@ export const LESSON_ACTIVITIES: Record<string, LessonActivity> = {
         "exact",
         [48, 48, 48],
         [60, 67, 74],
-        "Choose C4 G4 D5: successive fifths, neighbouring keys on the circle.",
+        "Start on C4 and rise a perfect fifth twice. Choose the three successive notes.",
         {
           choices: choices(
             [...new Set([...[60, 67, 74], 60, 61, 66])].sort((a, b) => a - b),
@@ -291,7 +311,7 @@ export const LESSON_ACTIVITIES: Record<string, LessonActivity> = {
         "exact",
         [48, 48, 48, 48, 48, 48, 48, 48],
         [69, 71, 72, 74, 76, 77, 80, 81],
-        "Build A B C D E F G-sharp A: harmonic minor raises degree seven.",
+        "Build one ascending octave of A harmonic minor from A4. Remember to raise degree seven.",
         {
           choices: choices(
             [...new Set([...[69, 71, 72, 74, 76, 77, 80, 81], 60, 61, 66])].sort((a, b) => a - b),
@@ -322,7 +342,7 @@ export const LESSON_ACTIVITIES: Record<string, LessonActivity> = {
         "exact",
         [48, 48],
         [60, 63],
-        "Choose C4 then Eb4: three letters inclusive and three semitones apart.",
+        "Choose C4, then the minor third above it. Count three letters including the starting note.",
         {
           choices: choices(
             [...new Set([...[60, 63], 60, 61, 66])].sort((a, b) => a - b),
@@ -463,27 +483,9 @@ export const LESSON_ACTIVITIES: Record<string, LessonActivity> = {
   "4-inversions": {
     title: "Keep the chord, move the bass",
     tasks: [
-      chord(
-        "root",
-        "C major in root position",
-        [60, 64, 67],
-        "Put C4 lowest, with E4 and G4 above it.",
-        choices([60, 64, 67, 72, 76]),
-      ),
-      chord(
-        "first",
-        "C/E in first inversion",
-        [64, 67, 72],
-        "Put E4 lowest, with G4 and C5 above it. The root is still C.",
-        choices([60, 64, 67, 72, 76]),
-      ),
-      chord(
-        "second",
-        "C/G in second inversion",
-        [67, 72, 76],
-        "Put G4 lowest, with C5 and E5 above it.",
-        choices([60, 64, 67, 72, 76]),
-      ),
+      inversion("root", "C major in root position", [60, 64, 67], "C"),
+      inversion("first", "C/E in first inversion", [64, 67, 72], "E"),
+      inversion("second", "C/G in second inversion", [67, 72, 76], "G"),
     ],
   },
   "5-function": {
@@ -523,18 +525,11 @@ export const LESSON_ACTIVITIES: Record<string, LessonActivity> = {
         [
           {
             label: "Example A",
-            chords: [
-              [55, 59, 62],
-              [60, 64, 67],
-            ],
+            chords: [cadenceVoicing(4), cadenceVoicing(0)],
           },
           {
             label: "Example B",
-            chords: [
-              [48, 52, 55],
-              [53, 57, 60],
-              [55, 59, 62],
-            ],
+            chords: [cadenceVoicing(0), cadenceVoicing(3), cadenceVoicing(4)],
           },
         ],
         0,
@@ -547,7 +542,7 @@ export const LESSON_ACTIVITIES: Record<string, LessonActivity> = {
         [60, 64, 67, 72],
         "Choose C4–E4–G4–C5. Hear how the G chord in the context wants to settle onto this root-position C chord with tonic on top.",
         choices([59, 60, 62, 64, 65, 67, 69, 72]),
-        [[55, 59, 62, 67]],
+        [cadenceVoicing(4)],
       ),
       chord(
         "plagal",
@@ -615,7 +610,7 @@ export const LESSON_ACTIVITIES: Record<string, LessonActivity> = {
         "consonant",
         [60, 62, 64],
         [64, 65, 67],
-        "Choose a consonance above each bass note. Avoid parallel fifths and octaves, and similar motion into a perfect interval. This is a fragment, without the opening and closing requirements of a full composition.",
+        "Choose a consonance above each bass note. Avoid parallel fifths and octaves. In similar motion, avoid leaping into a fifth or octave in the upper voice. This fragment omits opening and closing requirements.",
         { initial: [[67, 69, 71]] },
       ),
     ],
@@ -629,7 +624,7 @@ export const LESSON_ACTIVITIES: Record<string, LessonActivity> = {
         "consonant",
         [60, 62],
         [67, 65],
-        "The starting line moves in parallel perfect fifths. Change the second upper note so the intervals stay consonant but the two parts keep more independence.",
+        "The starting line moves in parallel perfect fifths. Change one or both upper notes to keep consonances while allowing each voice more independence.",
         { initial: [[67, 69]] },
       ),
       voice(
@@ -642,6 +637,7 @@ export const LESSON_ACTIVITIES: Record<string, LessonActivity> = {
         {
           choices: choices([60, 62, 64, 65, 67, 69, 71, 72, 74]),
           initial: [[72, 74]],
+          keepOpeningOctave: true,
         },
       ),
     ],
@@ -864,28 +860,34 @@ export const LESSON_ACTIVITIES: Record<string, LessonActivity> = {
         "Cmaj9",
         [60, 64, 67, 71, 74],
         "C4–E4–G4–B4–D5: major triad, major seventh, then the 9th on top.",
-        choices(Array.from({ length: 17 }, (_, i) => 60 + i), {
-          61: "Db4",
-          63: "Eb4",
-          66: "Gb4",
-          70: "Bb4",
-          73: "Db5",
-          75: "Eb5",
-        }),
+        choices(
+          Array.from({ length: 17 }, (_, i) => 60 + i),
+          {
+            61: "Db4",
+            63: "Eb4",
+            66: "Gb4",
+            70: "Bb4",
+            73: "Db5",
+            75: "Eb5",
+          },
+        ),
       ),
       chord(
         "dominant9",
         "C9",
         [60, 64, 67, 70, 74],
         "C4–E4–G4–Bb4–D5: dominant seventh, then the 9th on top.",
-        choices(Array.from({ length: 17 }, (_, i) => 60 + i), {
-          61: "Db4",
-          63: "Eb4",
-          66: "Gb4",
-          70: "Bb4",
-          73: "Db5",
-          75: "Eb5",
-        }),
+        choices(
+          Array.from({ length: 17 }, (_, i) => 60 + i),
+          {
+            61: "Db4",
+            63: "Eb4",
+            66: "Gb4",
+            70: "Bb4",
+            73: "Db5",
+            75: "Eb5",
+          },
+        ),
       ),
     ],
   },

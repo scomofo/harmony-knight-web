@@ -4,7 +4,14 @@ import { BookOpen, Volume2 } from "lucide-react";
 import { playClick, playHit, playLevelUp, playRhythmPattern, stopTones } from "@/lib/game/audio";
 import { rhythmExercise, RHYTHMS, type Exercise } from "@/lib/game/exercises";
 import { sessionRng, todayKey } from "@/lib/game/study-session";
-import { BEAT_MS, RHYTHM_BPM, noteValueName, scoreTaps, type TapScore } from "@/lib/game/rhythm";
+import {
+  BEAT_MS,
+  RHYTHM_BPM,
+  TAP_TOLERANCE,
+  noteValueName,
+  scoreTaps,
+  type TapScore,
+} from "@/lib/game/rhythm";
 import { gradeProgress, useGameStore } from "@/lib/game/store";
 import { Button } from "@/components/ui/button";
 import { GameShell } from "./shell";
@@ -14,12 +21,22 @@ import { ignoreGameKey } from "@/lib/game/input";
 
 const BPM = RHYTHM_BPM;
 const GOAL = 10;
+const emptySession = {
+  total: 0,
+  correct: 0,
+  points: 0,
+  names: 0,
+  namesCorrect: 0,
+  taps: 0,
+  tapsCorrect: 0,
+};
 
 type TapPhase = "idle" | "countin" | "tapping" | "scored";
 
 export function RhythmScreen() {
   const store = useGameStore();
   const grade = store.gradeLevel;
+  const unranked = grade < 2;
   // Seeded session stream (day + "rhythm" + session index): the day's
   // first rhythm session is reproducible; each restart deals a fresh one.
   const dayRef = useRef(todayKey());
@@ -34,7 +51,9 @@ export function RhythmScreen() {
   const [tapScore, setTapScore] = useState<TapScore | null>(null);
   const origin = useRef(0);
   const timers = useRef<number[]>([]);
-  const [session, setSession] = useState({ total: 0, correct: 0, points: 0 });
+  const [session, setSession] = useState(emptySession);
+  const [showPattern, setShowPattern] = useState(false);
+  const silent = store.settings.muted || store.settings.masterVolume <= 0;
   const [barNumber, setBarNumber] = useState(1);
   const [summary, setSummary] = useState(false);
   const [leveled, setLeveled] = useState<number | null>(null);
@@ -97,15 +116,23 @@ export function RhythmScreen() {
     return () => document.removeEventListener("visibilitychange", hide);
   });
 
-  const record = (correct: boolean, responseMs: number) => {
+  const record = (
+    correct: boolean,
+    responseMs: number,
+    evidence: "rhythm-naming" | "rhythm-tapping",
+  ) => {
     if (closed.current || pausedRef.current) return;
-    const outcome = useGameStore.getState().recordPractice({
-      midi: 60,
-      correct,
-      responseMs,
-      topicId: "rhythm",
-      trackHeat: false,
-    });
+    if (unranked) store.recordUnrankedPractice();
+    const outcome = unranked
+      ? { points: 0, leveledUp: false, newGrade: grade }
+      : useGameStore.getState().recordPractice({
+          midi: 60,
+          correct,
+          responseMs,
+          topicId: "rhythm",
+          evidence,
+          trackHeat: false,
+        });
     if (outcome.leveledUp) {
       playLevelUp();
       setLeveled(outcome.newGrade);
@@ -114,6 +141,10 @@ export function RhythmScreen() {
       total: s.total + 1,
       correct: s.correct + Number(correct),
       points: s.points + outcome.points,
+      names: s.names + Number(evidence === "rhythm-naming"),
+      namesCorrect: s.namesCorrect + Number(evidence === "rhythm-naming" && correct),
+      taps: s.taps + Number(evidence === "rhythm-tapping"),
+      tapsCorrect: s.tapsCorrect + Number(evidence === "rhythm-tapping" && correct),
     }));
   };
 
@@ -124,6 +155,7 @@ export function RhythmScreen() {
     tapsRef.current = [];
     askedAt.current = Date.now();
     setPicked(null);
+    setShowPattern(false);
     setTaps([]);
     setTapScore(null);
     transition("idle");
@@ -143,7 +175,7 @@ export function RhythmScreen() {
     const correct = option === ex.correctAnswer;
     setPicked(option);
     playHit(correct ? "correct" : "wrong");
-    record(correct, Date.now() - askedAt.current);
+    record(correct, Date.now() - askedAt.current, "rhythm-naming");
   };
 
   const startTapBack = () => {
@@ -160,6 +192,8 @@ export function RhythmScreen() {
     setTapScore(null);
     transition("countin");
     const beatsIn = Number.parseInt(meter, 10);
+    // Establish the same downbeat for early taps, late taps and the scorer.
+    origin.current = performance.now() + beatsIn * BEAT_MS;
     setCount(beatsIn);
     for (let i = 0; i < beatsIn; i++) {
       timers.current.push(
@@ -173,7 +207,6 @@ export function RhythmScreen() {
     timers.current.push(
       window.setTimeout(() => {
         if (closed.current || pausedRef.current) return;
-        origin.current = performance.now();
         transition("tapping");
         setCount(0);
         playClick(true);
@@ -187,7 +220,7 @@ export function RhythmScreen() {
               playHit(score.passed ? "correct" : "wrong");
               if (!tapRecorded.current) {
                 tapRecorded.current = true;
-                record(score.passed, performance.now() - origin.current);
+                record(score.passed, performance.now() - origin.current, "rhythm-tapping");
               }
             },
             (totalBeats + 1) * BEAT_MS,
@@ -198,9 +231,15 @@ export function RhythmScreen() {
   };
 
   const onTap = () => {
-    if (closed.current || pausedRef.current || phaseRef.current !== "tapping") return;
+    if (closed.current || pausedRef.current) return;
+    const offset = performance.now() - origin.current;
+    if (
+      phaseRef.current !== "tapping" &&
+      !(phaseRef.current === "countin" && offset >= -TAP_TOLERANCE * BEAT_MS)
+    )
+      return;
     playClick(tapsRef.current.length === 0);
-    tapsRef.current = [...tapsRef.current, performance.now() - origin.current];
+    tapsRef.current = [...tapsRef.current, offset];
     setTaps([...tapsRef.current]);
   };
 
@@ -209,8 +248,8 @@ export function RhythmScreen() {
       if (closed.current || pausedRef.current || ignoreGameKey(e)) return;
       if (e.code === "Space") {
         e.preventDefault();
-        if (phaseRef.current === "tapping") onTap();
-        else if (phaseRef.current !== "countin") {
+        if (phaseRef.current === "tapping" || phaseRef.current === "countin") onTap();
+        else if (!silent) {
           stopTones();
           playRhythmPattern(beats, BPM);
         }
@@ -250,8 +289,7 @@ export function RhythmScreen() {
           </p>
         ) : null}
         <p className="text-sm text-[var(--color-muted)] text-pretty">
-          Body Base-10: a whole note is arms wide, a half is hands to the waist, a quarter is a
-          clap, an eighth a finger tap. Hear the bar, name it, then tap it back.{" "}
+          Hear or read one bar. Name the rhythm, then tap its attacks after the count-in.{" "}
           <Link
             to="/lesson/$level"
             params={{ level: "2" }}
@@ -266,7 +304,9 @@ export function RhythmScreen() {
           <span className="font-mono tabular-nums">
             {session.correct}/{session.total} first tries · bar {barNumber} · goal {GOAL} answers
           </span>
-          {!progress.maxed ? (
+          {unranked ? (
+            <span>Unranked practice</span>
+          ) : !progress.maxed ? (
             <span className="font-mono tabular-nums">
               Grade trial {progress.answered}/{progress.needed}
             </span>
@@ -282,31 +322,48 @@ export function RhythmScreen() {
               {totalBeats} beats
             </p>
           </div>
-          <div className="mt-3 flex h-20 items-end gap-1">
-            {beats.map((b, i) => (
-              <div
-                key={i}
-                className="flex flex-col items-center justify-end gap-1"
-                style={{ flexGrow: b, flexBasis: 0 }}
-              >
+          {silent || showPattern || stepDone || phase !== "idle" ? (
+            <div
+              className="mt-3 flex h-20 items-end gap-1"
+              role="img"
+              aria-label={`Rhythm in beats: ${beats.join(" + ")}`}
+            >
+              {beats.map((b, i) => (
                 <div
-                  className={cn(
-                    "w-full rounded-sm bg-[var(--color-harmony)]",
-                    phase === "scored" && tapScore && "opacity-90",
-                  )}
-                  style={{ height: `${18 + b * 10}px`, opacity: stepDone ? 0.9 : 0.55 }}
-                />
-                {stepDone ? (
-                  <span className="text-[10px] text-[var(--color-subtle)]">{noteValueName(b)}</span>
-                ) : null}
-              </div>
-            ))}
-          </div>
+                  key={i}
+                  className="flex flex-col items-center justify-end gap-1"
+                  style={{ flexGrow: b, flexBasis: 0 }}
+                >
+                  <div
+                    className={cn(
+                      "w-full rounded-sm bg-[var(--color-harmony)]",
+                      phase === "scored" && tapScore && "opacity-90",
+                    )}
+                    style={{ height: `${18 + b * 10}px`, opacity: stepDone ? 0.9 : 0.55 }}
+                  />
+                  {stepDone ? (
+                    <span className="text-[10px] text-[var(--color-subtle)]">
+                      {noteValueName(b)}
+                    </span>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <Button
+              className="mt-3"
+              variant="outline"
+              disabled={paused || summary}
+              onClick={() => setShowPattern(true)}
+            >
+              Show rhythm diagram
+            </Button>
+          )}
           <div className="mt-4 flex flex-wrap gap-2">
             <Button
               variant="secondary"
               size="sm"
-              disabled={paused || summary || phase === "countin" || phase === "tapping"}
+              disabled={silent || paused || summary || phase === "countin" || phase === "tapping"}
               onClick={() => {
                 stopTones();
                 playRhythmPattern(beats, BPM);
@@ -362,8 +419,9 @@ export function RhythmScreen() {
         ) : null}
 
         <p className="text-sm text-[var(--color-muted)]">
-          Only the first naming answer and first completed tap run per bar count toward accuracy,
-          points and the grade trial. Tap again freely to practise.
+          Recognition {session.namesCorrect}/{session.names} · Timing {session.tapsCorrect}/
+          {session.taps}. Each counts once per bar. Tap again freely to practise.
+          {grade === 2 ? " The trial needs three correct names and three successful tap runs." : ""}
         </p>
         <Button variant="ghost" onClick={stopTones}>
           Stop sound
@@ -467,10 +525,17 @@ export function RhythmScreen() {
       {summary ? (
         <SessionSummary
           title="Rhythm complete"
+          unranked={unranked}
           correct={session.correct}
           total={session.total}
           points={session.points}
           accuracyLabel="First try"
+          details={
+            <p>
+              Rhythm recognition {session.namesCorrect}/{session.names} ·{" "}
+              {session.taps ? `Timing ${session.tapsCorrect}/${session.taps}` : "Timing not tried"}
+            </p>
+          }
           streak={store.currentStreak}
           leveledUp={leveled != null}
           newGrade={leveled ?? undefined}
@@ -482,7 +547,7 @@ export function RhythmScreen() {
             setPaused(false);
             setSummary(false);
             setLeveled(null);
-            setSession({ total: 0, correct: 0, points: 0 });
+            setSession(emptySession);
             setBarNumber(1);
             nextExercise();
           }}

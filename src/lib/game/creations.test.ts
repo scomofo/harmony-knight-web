@@ -1,6 +1,13 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
-import { CHAPTER_CREATIONS, freshCreation, validCreation, creationPlan } from "./creations.ts";
+import {
+  carryForward,
+  CREATION_CHORDS,
+  CHAPTER_CREATIONS,
+  freshCreation,
+  validCreation,
+  creationPlan,
+} from "./creations.ts";
 import { useGameStore } from "./store.ts";
 
 it("provides an editable, sounding and replayable creation in every chapter", () => {
@@ -33,4 +40,52 @@ it("saves and updates named pieces without points, and rejects invalid notes and
   assert.equal(s.saveCreation(2), false);
   assert.equal(useGameStore.getState().harmonyPoints, 0);
   assert.deepEqual(useGameStore.getState().conceptPractice, {});
+});
+
+it("plays four full bars of seventh chords while preserving a legacy one-bar groove", () => {
+  const d = freshCreation(8);
+  assert.deepEqual(d.chords, ["Cmaj7", "Am7", "Fmaj7", "G7"]);
+  const plan = creationPlan(8, d);
+  assert.equal(plan.steps.length, 32);
+  assert.deepEqual(
+    plan.events.filter((e) => e.notes.length === 4).map((e) => e.notes),
+    d.chords.map((chord) => CREATION_CHORDS[chord]),
+  );
+  const previous = { ...d, chords: ["Am7"] };
+  assert.ok(validCreation(8, previous));
+  assert.equal(creationPlan(8, previous).duration * 4, plan.duration);
+  assert.equal(validCreation(8, { ...d, chords: ["Cmaj7", "Fmaj7"] }), false);
+});
+
+it("extends saved motives, chord loops, grooves and upper voices without editing the original", () => {
+  for (const [source, dest] of [
+    [1, 3],
+    [1, 5],
+    [1, 10],
+    [4, 5],
+    [4, 7],
+    [4, 8],
+    [6, 9],
+    [2, 8],
+  ] as const) {
+    const piece = {
+      ...freshCreation(source),
+      chapter: source,
+      id: "original",
+      updatedAt: new Date().toISOString(),
+    };
+    const original = structuredClone(piece);
+    const draft = { ...freshCreation(dest), savedId: "existing" };
+    const carried = carryForward(piece, dest, draft)!;
+    assert.ok(validCreation(dest, carried));
+    assert.equal(carried.savedId, undefined);
+    if (source === 1 || source === 6) assert.deepEqual(carried.notes.slice(0, 4), piece.notes);
+    assert.deepEqual(piece, original);
+  }
+  assert.deepEqual(freshCreation(4).chords, ["C", "Am", "F", "G"]);
+  const closing = creationPlan(5, freshCreation(5)).events.slice(-2);
+  assert.deepEqual(
+    closing.map((e) => Math.min(...e.notes)),
+    [55, 48],
+  );
 });

@@ -53,9 +53,9 @@ export const LISTENING_ACTIVITIES: Record<string, LessonActivity> = {
       listen(
         "up",
         "pitch",
-        [{ midi: 60 }, { midi: 69 }],
+        [{ midi: 60 }, { midi: 62 }],
         0,
-        "The second note is higher: A4 follows C4. The volume setting stays the same.",
+        "The second note is higher. C4 rises to D4, the first two notes of Lantern Call. Both have the same volume setting.",
       ),
       listen(
         "down",

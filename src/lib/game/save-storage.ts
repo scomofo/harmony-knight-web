@@ -4,6 +4,8 @@ import type { GameSave } from "./store.ts";
 
 export const SAVE_KEY = "harmony-knight-save";
 export const useSaveNotice = create<string>(() => "");
+/** Exact browser text for manual recovery. A tab-only backup cannot recover these bytes. */
+export const useProtectedSave = create<string | null>(() => null);
 
 let sessionSave: StorageValue<GameSave> | null = null;
 let protectOriginal = false;
@@ -20,8 +22,9 @@ export function createProgressStorage(
   return {
     getItem(name) {
       if (typeof window === "undefined") return null;
+      let raw: string | null = null;
       try {
-        const raw = window.localStorage.getItem(name);
+        raw = window.localStorage.getItem(name);
         // A quota error must not roll back this tab's progress when it regains focus.
         if (!protectOriginal && raw === lastStored) return sessionSave;
         const saved = raw === null ? null : JSON.parse(raw);
@@ -41,11 +44,13 @@ export function createProgressStorage(
             : null;
         lastStored = raw;
         protectOriginal = false;
+        useProtectedSave.setState(null);
         useSaveNotice.setState("");
       } catch {
         protectOriginal = true;
+        if (raw !== null) useProtectedSave.setState(raw);
         useSaveNotice.setState(
-          "Your browser save could not be read. Progress stays in this tab. You can export it or restore a backup in Settings.",
+          "Your browser save could not be read. Progress stays in this tab. Export this session or restore a backup in Settings.",
         );
       }
       return sessionSave;
@@ -58,6 +63,7 @@ export function createProgressStorage(
         const raw = JSON.stringify(value);
         window.localStorage.setItem(name, raw);
         lastStored = raw;
+        useProtectedSave.setState(null);
         useSaveNotice.setState("");
       } catch {
         useSaveNotice.setState(
@@ -71,6 +77,8 @@ export function createProgressStorage(
       sessionSave = null;
       lastStored = null;
       protectOriginal = false;
+      useProtectedSave.setState(null);
+      useSaveNotice.setState("");
     },
   };
 }

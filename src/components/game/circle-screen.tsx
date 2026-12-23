@@ -32,6 +32,7 @@ export function CircleScreen() {
     };
     return (
       <QuizScreen
+        studyRoute="/circle"
         title={modulation ? "Keys & neighbours" : "Key signatures"}
         topicId={(ex) => (ex.type === "modulation" ? "modulation" : "keys")}
         make={make}
@@ -79,7 +80,10 @@ export function CircleScreen() {
           const x = 50 + r * Math.cos(angle);
           const y = 50 + r * Math.sin(angle);
           const on = name === active;
-          const near = neighbours.includes(name);
+          const near =
+            neighbours.includes(name) ||
+            (name === "Db" && neighbours.includes("C#")) ||
+            (name === "F#" && neighbours.includes("Gb"));
           return (
             <button
               key={name}
@@ -142,6 +146,11 @@ export function CircleScreen() {
         </div>
         <p className="mt-3 text-center text-xs text-[var(--color-muted)]">
           Neighbours: {neighbours.join(" and ")} major — one accidental away.
+          {active === "F#"
+            ? " C# major sounds like the Db major on this map."
+            : active === "Db"
+              ? " Gb major sounds like the F# major on this map."
+              : ""}
         </p>
       </div>
 

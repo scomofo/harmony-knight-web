@@ -598,18 +598,54 @@ describe("exercise generators", () => {
     }
   });
 
-  it("plays the scale that matches the answer", () => {
-    repeat(60, () => {
-      const ex = scaleExercise(4);
-      if (ex.correctAnswer === "Major" || ex.correctAnswer === "Natural minor") return;
-      const key = KEYS.find((k) => k.name === ex.correctAnswer)!;
-      assert.equal(
-        ex.notes[0],
-        TONIC_MIDI[key.tonic],
-        `${ex.correctAnswer} started on ${ex.notes[0]}`,
-      );
-      assert.equal(ex.notes.length, 8);
-    });
+  it("plays the complete scale while testing an inner degree, with the written key spelling", () => {
+    for (const grade of [3, 4]) {
+      repeat(60, () => {
+        const ex = scaleExercise(grade);
+        const key = KEYS.find((k) => k.tonic === ex.metadata?.tonic)!;
+        const degree = Number(ex.metadata?.degree);
+        assert.ok(degree >= 1 && degree <= 6);
+        assert.equal(ex.notes[0], TONIC_MIDI[key.tonic]);
+        assert.equal(ex.notes.length, 8);
+        const pcs = "C D EF G A B";
+        const pc =
+          pcs.indexOf(ex.correctAnswer[0]!) +
+          (ex.correctAnswer.endsWith("#") ? 1 : ex.correctAnswer.endsWith("b") ? -1 : 0);
+        assert.equal(ex.notes[degree]! % 12, pc);
+        assert.ok(ex.options.every((option) => option[0] === ex.correctAnswer[0]));
+        assert.ok(!ex.options.includes(key.name));
+        assert.ok(!ex.prompt.includes("starting note"));
+      });
+    }
+    const bb = scaleExercise(3, () => 0.65);
+    assert.match(bb.prompt, /Bb major/);
+    assert.ok(!bb.explain?.includes("A#"));
+  });
+
+  it("asks about the same scale degree in another key after a miss", () => {
+    const retry = scaleExercise(7, () => 0, { tonic: "C", degree: 3 });
+    assert.equal(retry.metadata?.degree, 3);
+    assert.notEqual(retry.metadata?.tonic, "C");
+    assert.equal(retry.correctAnswer, "C");
+  });
+  it("uses the one-flat signature and correct written neighbours at the enharmonic seam", () => {
+    const oneFlat = keySignatureExercise(4, () => 0.99);
+    assert.equal(oneFlat.correctAnswer, "F Major");
+    assert.match(oneFlat.explain!, /B♭.*F major and D minor/);
+    assert.deepEqual(closelyRelatedKeys("F#"), [
+      "C# major",
+      "B major",
+      "D# minor",
+      "A# minor",
+      "G# minor",
+    ]);
+    assert.deepEqual(closelyRelatedKeys("Db"), [
+      "Ab major",
+      "Gb major",
+      "Bb minor",
+      "F minor",
+      "Eb minor",
+    ]);
   });
 
   it("plays the interval it names, in the direction it says", () => {
@@ -637,7 +673,12 @@ describe("exercise generators", () => {
       const chords = ex.metadata?.chords as number[][];
       // I for orientation, then the two cadence chords.
       assert.equal(chords.length, 3);
-      const last = chords[2]!.map((m) => m % 12).sort();
+      const last = [...new Set(chords[2]!.map((m) => m % 12))].sort();
+      assert.equal(chords[1]![0]! % 12, diatonicTriad(60, cadence.degrees[0])[0]! % 12);
+      assert.equal(chords[2]![0]! % 12, diatonicTriad(60, cadence.degrees[1])[0]! % 12);
+      if (cadence.name === "Perfect (V–I)") assert.equal(chords[2]!.at(-1), 72);
+      if (cadence.name === "Deceptive (V–vi)")
+        assert.deepEqual([chords[1]![0], chords[2]![0]], [55, 57]);
       const expected = diatonicTriad(60, cadence.degrees[1])
         .map((m) => m % 12)
         .sort();
@@ -737,7 +778,10 @@ describe("recurring house repertoire", () => {
       assert.ok(moment.note.length > 80, `${id}: repertoire note`);
       const notes = moment.example.notes.flat();
       assert.ok(notes.length > 0, id);
-      assert.ok(notes.every((n) => Number.isInteger(n) && n >= 0 && n <= 127), id);
+      assert.ok(
+        notes.every((n) => Number.isInteger(n) && n >= 0 && n <= 127),
+        id,
+      );
     }
     const lanternLevels = Object.keys(REPERTOIRE)
       .filter((id) => REPERTOIRE[id]!.name === "Lantern Call")
@@ -858,6 +902,37 @@ describe("grade trial in the store", () => {
     for (let i = 0; i < 9; i++) answer(true);
     // Window of 10: 1 wrong + 9 right = 90% ≥ 80%.
     assert.equal(useGameStore.getState().gradeLevel, 1);
+  });
+
+  it("checks grade-one note coverage and keeps rhythm naming separate from performance", () => {
+    reset();
+    useGameStore.setState({ gradeLevel: 1 });
+    const read = (midi: number) =>
+      useGameStore.getState().recordPractice({
+        topicId: "note-reading-c4-b4",
+        midi,
+        correct: true,
+        responseMs: 500,
+      });
+    for (let i = 0; i < 20; i++) read(60);
+    assert.equal(useGameStore.getState().gradeLevel, 1);
+    read(62);
+    read(65);
+    read(69);
+    assert.equal(useGameStore.getState().gradeLevel, 1);
+    read(53);
+    assert.equal(useGameStore.getState().gradeLevel, 2);
+    for (let i = 0; i < 23; i++) {
+      assert.equal(useGameStore.getState().gradeLevel, 2);
+      useGameStore.getState().recordPractice({
+        topicId: "rhythm",
+        evidence: i < 20 ? "rhythm-naming" : "rhythm-tapping",
+        correct: true,
+        responseMs: 500,
+        midi: 60,
+      });
+    }
+    assert.equal(useGameStore.getState().gradeLevel, 3);
   });
 
   it("counts duel moves toward the counterpoint grades", () => {

@@ -11,6 +11,7 @@ function CadenceRoute() {
   const grade = useGameStore((s) => s.gradeLevel);
   return (
     <QuizScreen
+      studyRoute="/cadence"
       title="Cadences"
       topicId="harmony"
       make={(rng) => harmonyExercise(grade, rng)}

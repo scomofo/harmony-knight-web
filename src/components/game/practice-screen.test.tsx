@@ -37,7 +37,24 @@ it("serves a note from the learner's grade pool, reveals it after an answer, and
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   const correction = optionButtons().find((o) => o.name === targetName)!;
   fireEvent.click(correction.button);
-  expect(
-    screen.getByText(/That’s it\. We’ll keep this note in your review list/),
-  ).toBeTruthy();
+  expect(screen.getByText(/That’s it\. We’ll keep this note in your review list/)).toBeTruthy();
+});
+
+it("refreshes the note pool immediately after promotion and separates color support", () => {
+  useGameStore.getState().resetProgress();
+  useGameStore.setState({ recentAtGrade: Array(9).fill(true) });
+  render(<PracticeScreen />);
+  const first = optionButtons().find((o) => o.name === "C4")!;
+  fireEvent.click(first.button);
+  expect(useGameStore.getState().gradeLevel).toBe(1);
+  fireEvent.click(screen.getByRole("button", { name: "Next note" }));
+  expect(optionButtons()).toHaveLength(4);
+  const bass = optionButtons().find((o) => o.name === "F3")!;
+  fireEvent.click(screen.getByRole("button", { name: "Use standard notation" }));
+  fireEvent.click(bass.button);
+  expect(useGameStore.getState().recentAtGrade).toEqual([]);
+  expect(useGameStore.getState().gradeTopicCorrect).toEqual({});
+  fireEvent.click(screen.getByRole("button", { name: "Next note" }));
+  fireEvent.click(optionButtons()[0]!.button);
+  expect(useGameStore.getState().recentAtGrade).toHaveLength(1);
 });

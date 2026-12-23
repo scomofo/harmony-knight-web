@@ -42,7 +42,7 @@ export function buildTrainingChart(noteCount = 16, spacing = 0.68): Chart {
   }
   return {
     title: "Strike Training",
-    bpm: 108,
+    bpm: 60 / spacing,
     durationSeconds: 1.55 + noteCount * spacing + 1.4,
     notes,
   };

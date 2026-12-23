@@ -1,4 +1,5 @@
 import { counterpointQuality, validateMove, violationLabel } from "./duel.ts";
+import { noteName, pitchClass } from "./music.ts";
 
 export type NoteChoice = { midi: number; label: string };
 type ExerciseBase = {
@@ -15,6 +16,9 @@ export type ChordTask = ExerciseBase & {
   kind: "chord";
   choices: NoteChoice[];
   context?: number[][];
+  referenceLabels?: Record<number, string>;
+  /** For inversion checks, spacing is free so long as the bass and members match. */
+  openSpacing?: boolean;
 };
 export type RhythmTask = ExerciseBase & {
   kind: "rhythm";
@@ -44,7 +48,20 @@ export type VoiceTask = ExerciseBase & {
   transformation?: "transpose" | "invert" | "retrograde";
   /** Note-building tasks have no lower reference voice. */
   hideReference?: boolean;
+  /** Unnamed positions to be read from a grand staff. */
+  staffTargets?: number[];
+  keepOpeningOctave?: boolean;
+  /** The transposed accompaniment can include notes below the editable range. */
+  referenceLabels?: Record<number, string>;
 };
+
+export function taskNoteName(task: VoiceTask | ChordTask, midi: number): string {
+  return (
+    task.referenceLabels?.[midi] ??
+    task.choices.find((c) => c.midi === midi)?.label ??
+    noteName(midi)
+  );
+}
 export type ListeningSound = {
   midi: number;
   volume?: number;
@@ -70,6 +87,7 @@ export type ActivityTask =
 export type LessonActivity = { title: string; tasks: ActivityTask[] };
 export type ActivityFeedback = { correct: boolean; message: string };
 export type TaskProgress = {
+  listeningMode?: "silent" | "played";
   draft: number[][];
   checks: number;
   firstCorrect: boolean | null;
@@ -82,7 +100,8 @@ export type TaskProgress = {
 export type ActivityProgress = { index: number; tasks: Record<string, TaskProgress> };
 export type ActivityAction =
   | { type: "edit"; draft: number[][] }
-  | { type: "check" | "hint" | "support" | "reveal" | "next" | "previous" | "retry" };
+  | { type: "check"; listeningMode?: TaskProgress["listeningMode"] }
+  | { type: "hint" | "support" | "reveal" | "next" | "previous" | "retry" };
 
 const copy = (rows: number[][]) => rows.map((row) => [...row]);
 const same = (a: number[], b: number[]) => a.length === b.length && a.every((n, i) => n === b[i]);
@@ -157,6 +176,16 @@ export function evaluateActivity(task: ActivityTask, draft: number[][]): Activit
     return fail("Choose the notes using the available controls.");
   }
   if (task.kind === "chord") {
+    if (task.openSpacing) {
+      const target = task.solution[0]!;
+      if (!same(sorted(notes.map(pitchClass)), sorted(target.map(pitchClass))))
+        return fail("Include each chord member exactly once. " + task.hint);
+      if (pitchClass(Math.min(...notes)) !== pitchClass(Math.min(...target)))
+        return fail(
+          "The notes belong to this chord. Change the lowest sounding note to get the requested inversion.",
+        );
+      return pass();
+    }
     if (new Set(notes).size !== notes.length || !same(sorted(notes), sorted(task.solution[0]!))) {
       return fail(
         `Choose ${task.solution[0]!.length} notes in the requested register. ${task.hint}`,
@@ -165,6 +194,8 @@ export function evaluateActivity(task: ActivityTask, draft: number[][]): Activit
     return pass();
   }
   if (notes.length !== task.bass.length) return fail("Choose one upper note for every position.");
+  if (task.keepOpeningOctave && notes[0]! - task.bass[0]! !== 12)
+    return fail("Position 1: keep the first octave. Change only the second upper note.");
   if (task.rule === "exact") {
     return same(notes, task.solution[0]!) ? pass() : fail(task.hint);
   }
@@ -305,12 +336,19 @@ export function updateActivity(
   else if (action.type === "check") {
     if (current.feedback) return progress; // repeated clicks on an unchanged answer are one check
     const feedback = evaluateActivity(task, current.draft);
+    const listening = task.kind === "listening" || task.kind === "harmony-listening";
+    const mode = listening
+      ? (current.listeningMode ?? action.listeningMode ?? "silent")
+      : undefined;
+    const assisted = current.assisted || mode === "silent";
     next = {
       ...current,
+      ...(mode && { listeningMode: mode }),
+      assisted,
       feedback,
       solved: feedback.correct,
       checks: current.checks + 1,
-      firstCorrect: current.firstCorrect ?? (feedback.correct && !current.assisted),
+      firstCorrect: current.firstCorrect ?? (feedback.correct && !assisted),
     };
   }
   return { ...progress, tasks: { ...progress.tasks, [task.id]: next } };

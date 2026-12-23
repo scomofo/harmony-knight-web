@@ -11,8 +11,11 @@ import {
   playRhythmPattern,
   playTimbre,
   stopTones,
+  unlockAudio,
   type Timbre,
 } from "@/lib/game/audio";
+import { isStudyUnlocked } from "@/lib/game/curriculum";
+import type { StudyRoute } from "@/lib/game/mixed-session";
 import type { Exercise } from "@/lib/game/exercises";
 import { ignoreGameKey } from "@/lib/game/input";
 import { RHYTHM_BPM } from "@/lib/game/rhythm";
@@ -26,45 +29,48 @@ import { cn } from "@/lib/utils";
 const DEFAULT_QUIZ_GOAL = 12;
 
 /** Play an exercise the way its generator asked for. */
-export function playExercise(ex: Exercise) {
+function playExercise(ex: Exercise): number {
   const mode =
     ex.playback ?? (ex.notes.length > 2 ? "chord" : ex.notes.length === 2 ? "sequence" : "single");
-  if (mode === "silent") return;
+  if (mode === "silent") return 0;
   if (mode === "rhythm") {
     const beats = ex.metadata?.beats as number[] | undefined;
-    if (beats) playRhythmPattern(beats, RHYTHM_BPM);
-    return;
+    return beats ? playRhythmPattern(beats, RHYTHM_BPM) : 0;
   }
   if (mode === "progression") {
     const chords = ex.metadata?.chords as number[][] | undefined;
     if (chords) playProgression(chords, 0.8, 0.75);
     else playChord(ex.notes);
-    return;
+    return chords ? 0.8 * (chords.length - 1) + 0.75 : 0.9;
   }
   if (mode === "chord") {
     playChord(ex.notes);
-    return;
+    return 0.9;
   }
   if (mode === "sequence") {
-    playMidiSequence(ex.notes, ex.notes.length > 4 ? 0.2 : 0.42, ex.notes.length > 4 ? 0.3 : 0.45);
-    return;
+    const gap = ex.notes.length > 4 ? 0.24 : 0.65;
+    const duration = ex.notes.length > 4 ? 0.22 : 0.45;
+    playMidiSequence(ex.notes, gap, duration, ex.metadata?.volumes as number[] | undefined);
+    return gap * (ex.notes.length - 1) + duration;
   }
   const first = ex.notes[0];
-  if (first == null) return;
+  if (first == null) return 0;
   const timbre = ex.metadata?.timbre as Timbre | undefined;
   if (timbre) {
     playTimbre(first, timbre, 0.9);
-    return;
+    return 0.9;
   }
   const vol = typeof ex.metadata?.volume === "number" ? ex.metadata.volume : 1;
   playMidi(first, 0.7, vol);
+  return 0.7;
 }
 
 export function QuizScreen({
   title,
   topicId,
   make,
-  play,
+  studyRoute,
+  onRestart,
   intro,
   visual,
   goal = DEFAULT_QUIZ_GOAL,
@@ -78,7 +84,8 @@ export function QuizScreen({
   topicId: string | ((ex: Exercise) => string);
   /** Deal the next exercise, drawing from the session's rng stream. */
   make: (rng: () => number) => Exercise;
-  play?: (ex: Exercise) => void;
+  studyRoute?: StudyRoute;
+  onRestart?: () => void;
   /** One line of framing above the question. */
   intro?: string;
   /** Optional picture for the question — a key signature, a staff. */
@@ -100,6 +107,13 @@ export function QuizScreen({
 }) {
   const store = useGameStore();
   const [sessionIndex, setSessionIndex] = useState(0);
+  const [guidedCount, setGuidedCount] = useState(0);
+  const [unrankedCount, setUnrankedCount] = useState(0);
+  const [help, setHelp] = useState(false);
+  const [error, setError] = useState(false);
+  const [guidedAnswer, setGuidedAnswer] = useState(false);
+  const playbackComplete = useRef<(() => boolean) | null>(null);
+  const heard = useRef(false);
   const dayRef = useRef(todayKey());
   const streamFor = (index: number) =>
     seedKey ? sessionRng(seedKey, index, dayRef.current) : Math.random;
@@ -118,16 +132,65 @@ export function QuizScreen({
   const askedAt = useRef(Date.now());
   const progress = gradeProgress(store);
 
-  const hear = (exercise = ex) => {
-    if (closed.current || pausedRef.current || store.settings.muted) return;
+  const unranked = studyRoute
+    ? !isStudyUnlocked(studyRoute, store.gradeLevel)
+    : Boolean(ex.metadata?.unranked);
+  const written = ex.playback === "silent" || Boolean(ex.metadata?.written);
+  const silent = store.settings.muted || store.settings.masterVolume <= 0;
+  const stopExample = () => {
+    if (playbackComplete.current?.()) heard.current = true;
+    playbackComplete.current = null;
     stopTones();
-    if (play) play(exercise);
-    else playExercise(exercise);
+  };
+  const hear = () => {
+    if (closed.current || pausedRef.current || silent || ex.playback === "silent") return;
+    stopExample();
+    try {
+      const { ctx } = unlockAudio();
+      const duration = playExercise(ex);
+      const end = ctx.currentTime + duration;
+      playbackComplete.current = () =>
+        duration > 0 && ctx.state === "running" && ctx.currentTime >= end;
+      setError(false);
+    } catch {
+      setError(true);
+      stopTones();
+    }
+  };
+  const hearScaleChoice = (choice: string) => {
+    stopExample();
+    const degree = Number(ex.metadata?.degree);
+    const alter = (spelling: string) =>
+      spelling.endsWith("b") ? -1 : spelling.endsWith("#") ? 1 : 0;
+    const change = alter(choice) - alter(ex.correctAnswer);
+    try {
+      playMidiSequence(
+        ex.notes.map((m, i) => (i === degree ? m + change : m)),
+        0.24,
+        0.22,
+      );
+    } catch {
+      setError(true);
+    }
+  };
+  const resetEvidence = () => {
+    playbackComplete.current = null;
+    heard.current = false;
+    setHelp(false);
+    setGuidedAnswer(false);
+    setError(false);
   };
 
   useEffect(() => {
     askedAt.current = Date.now();
   }, [ex]);
+  useEffect(() => {
+    if (silent) {
+      playbackComplete.current = null;
+      heard.current = false;
+      stopTones();
+    }
+  }, [silent]);
 
   useEffect(() => {
     const hide = () => {
@@ -135,7 +198,7 @@ export function QuizScreen({
         if (!pausedRef.current) pausedAt.current = Date.now();
         pausedRef.current = true;
         setPaused(true);
-        stopTones();
+        stopExample();
       }
     };
     document.addEventListener("visibilitychange", hide);
@@ -156,14 +219,38 @@ export function QuizScreen({
     answered.current = true;
     const correct = option === ex.correctAnswer;
     setPicked(option);
-    playHit(correct ? "correct" : "wrong");
-    const outcome = store.recordPractice({
-      midi: ex.notes[0] ?? 60,
-      correct,
-      responseMs: Date.now() - askedAt.current,
-      topicId: typeof topicId === "function" ? topicId(ex) : topicId,
-      trackHeat: false,
-    });
+    stopExample();
+    const guided = !written && (help || silent || !heard.current);
+    setGuidedAnswer(guided);
+    if (ex.type === "scale" && ex.metadata?.written) {
+      const degree = Number(ex.metadata.degree);
+      const tonic = String(ex.metadata.tonic);
+      if (!correct) store.recordScaleMiss({ degree, tonic });
+      else if (store.journey.scaleMiss?.degree === degree) store.recordScaleMiss(undefined);
+    }
+    if (guided) setGuidedCount((n) => n + 1);
+    if (unranked) {
+      store.recordUnrankedPractice();
+      setUnrankedCount((n) => n + 1);
+    }
+    if (!silent && !error) {
+      try {
+        playHit(correct ? "correct" : "wrong");
+      } catch {
+        setError(true);
+      }
+    }
+    const outcome = unranked
+      ? { points: 0, leveledUp: false, newGrade: store.gradeLevel }
+      : store.recordPractice({
+          guided,
+          evidence: ex.type === "rhythm" ? "rhythm-naming" : undefined,
+          midi: ex.notes[0] ?? 60,
+          correct,
+          responseMs: Date.now() - askedAt.current,
+          topicId: typeof topicId === "function" ? topicId(ex) : topicId,
+          trackHeat: false,
+        });
     if (outcome.leveledUp) {
       playLevelUp();
       setLeveled(outcome.newGrade);
@@ -183,6 +270,7 @@ export function QuizScreen({
     if (!endless && session.total >= goal) return finish();
     answered.current = false;
     setPicked(null);
+    resetEvidence();
     setEx(make(streamRef.current!));
   };
 
@@ -209,6 +297,9 @@ export function QuizScreen({
     setSummary(false);
     setPaused(false);
     setLeveled(null);
+    setGuidedCount(0);
+    setUnrankedCount(0);
+    resetEvidence();
     setSession({ total: 0, correct: 0, points: 0, streak: 0 });
     setPicked(null);
     // A restarted session is the day's next session on this screen:
@@ -251,7 +342,9 @@ export function QuizScreen({
               ? session.total + (revealed ? 0 : 1)
               : `${Math.min(session.total + (revealed ? 0 : 1), goal)} of ${goal}`}
           </span>
-          {session.streak >= 3 ? (
+          {unranked ? (
+            <span>Unranked practice</span>
+          ) : session.streak >= 3 ? (
             <span className="text-[var(--color-ember)]">Streak {session.streak}</span>
           ) : !progress.maxed ? (
             <span className="font-mono tabular-nums">
@@ -263,7 +356,7 @@ export function QuizScreen({
           variant="secondary"
           disabled={summary}
           onClick={() => {
-            stopTones();
+            stopExample();
             if (pausedRef.current) askedAt.current += Date.now() - pausedAt.current;
             else pausedAt.current = Date.now();
             pausedRef.current = !pausedRef.current;
@@ -286,7 +379,7 @@ export function QuizScreen({
 
         <div className="rounded-[var(--radius-xl)] border border-[var(--color-border)] bg-[var(--color-ink-2)] p-6">
           <p className="text-xs uppercase tracking-[0.16em] text-[var(--color-muted)]">
-            {ex.playback === "silent" ? "Read" : "Listen"}
+            {written ? "Read" : "Listen"}
           </p>
           <h2 className="mt-2 font-[var(--font-display)] text-2xl tracking-[-0.03em] text-balance">
             {ex.prompt}
@@ -305,7 +398,21 @@ export function QuizScreen({
               <p className={wasRight ? "text-[var(--color-harmony)]" : "text-[var(--color-ember)]"}>
                 {wasRight ? "True." : `It was ${ex.correctAnswer}.`}
               </p>
+              {guidedAnswer ? (
+                <p>Guided practice. No independent listening credit for this question.</p>
+              ) : null}
               {ex.explain ? <p className="mt-1 text-[var(--color-muted)]">{ex.explain}</p> : null}
+              {picked && !wasRight && ex.type === "scale" && ex.metadata?.written === true ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="mt-2"
+                  disabled={paused || summary || silent}
+                  onClick={() => hearScaleChoice(picked)}
+                >
+                  Hear my version with {picked}
+                </Button>
+              ) : null}
             </div>
           ) : ex.hint ? (
             <p className="mt-3 text-sm text-[var(--color-muted)]">{ex.hint}</p>
@@ -315,17 +422,46 @@ export function QuizScreen({
               variant="ghost"
               size="sm"
               className="mt-4"
-              disabled={paused || summary || store.settings.muted}
+              disabled={paused || summary || silent}
               onClick={() => hear()}
             >
               <Volume2 className="size-4" />
-              Hear example
+              {revealed && !wasRight && ex.type === "scale" && ex.metadata?.written === true
+                ? `Hear correction with ${ex.correctAnswer}`
+                : "Hear example"}
             </Button>
           ) : null}
           {ex.playback !== "silent" ? (
-            <Button variant="ghost" size="sm" onClick={stopTones}>
+            <Button variant="ghost" size="sm" onClick={stopExample}>
               Stop sound
             </Button>
+          ) : null}
+          {!written && !revealed ? (
+            <div className="mt-2 text-sm text-[var(--color-muted)]">
+              <p>
+                {silent || error
+                  ? "Audio is off or unavailable. You can use written support."
+                  : "Play the full example before answering for independent listening credit."}
+              </p>
+              {help ? (
+                <p className="mt-2">
+                  Guided example · {ex.correctAnswer}. {ex.explain}
+                </p>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="mt-2"
+                  disabled={paused || summary}
+                  onClick={() => {
+                    stopExample();
+                    setHelp(true);
+                  }}
+                >
+                  Use written support
+                </Button>
+              )}
+            </div>
           ) : null}
         </div>
 
@@ -362,7 +498,8 @@ export function QuizScreen({
           })}
         </div>
         <p className="text-center text-xs text-[var(--color-subtle)]">
-          Keys 1–4 answer · Space hears it again.
+          Keys 1–{ex.options.length} answer
+          {ex.playback !== "silent" && !silent ? " · Space hears it again." : ""}
         </p>
         {revealed ? (
           <Button onClick={continueQuestion} disabled={paused || summary}>
@@ -388,7 +525,15 @@ export function QuizScreen({
           streak={store.currentStreak}
           leveledUp={leveled != null}
           newGrade={leveled ?? undefined}
-          onAgain={again}
+          details={
+            guidedCount || unrankedCount ? (
+              <p>
+                {guidedCount} guided listening answers · {unrankedCount} unranked answers.
+              </p>
+            ) : null
+          }
+          unranked={session.total > 0 ? session.total === unrankedCount : unranked}
+          onAgain={onRestart ?? again}
         />
       ) : null}
     </GameShell>

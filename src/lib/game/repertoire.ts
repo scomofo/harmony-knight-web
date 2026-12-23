@@ -45,7 +45,12 @@ export const REPERTOIRE: Record<string, RepertoireMoment> = {
     example: {
       label: "Lantern Call · melody over home",
       mode: "progression",
-      notes: [[48, 60], [48, 62], [48, 64], [48, 60]],
+      notes: [
+        [48, 60],
+        [48, 62],
+        [48, 64],
+        [48, 60],
+      ],
     },
   },
   "10-fugue": {
@@ -63,6 +68,7 @@ export const REPERTOIRE: Record<string, RepertoireMoment> = {
     note: "Turn the familiar contour upside down. C–D–E–C becomes C–Bb–Ab–C when each interval reverses direction around C.",
     example: {
       label: "Lantern Call · original, then inversion",
+      spellings: { 58: "Bb3", 56: "Ab3" },
       mode: "sequence",
       notes: [60, 62, 64, 60, 60, 58, 56, 60],
       sequence: { gap: 0.46, duration: 0.4 },
@@ -75,7 +81,12 @@ export const REPERTOIRE: Record<string, RepertoireMoment> = {
     example: {
       label: "Homeward Loop · C–Am–F–G",
       mode: "progression",
-      notes: [[48, 52, 55], [45, 48, 52], [53, 57, 60], [55, 59, 62]],
+      notes: [
+        [48, 52, 55],
+        [45, 48, 52],
+        [53, 57, 60],
+        [55, 59, 62],
+      ],
     },
   },
   "5-function": {
@@ -84,7 +95,12 @@ export const REPERTOIRE: Record<string, RepertoireMoment> = {
     example: {
       label: "Homeward Loop · I–vi–IV–V",
       mode: "progression",
-      notes: [[48, 52, 55], [45, 48, 52], [53, 57, 60], [55, 59, 62]],
+      notes: [
+        [48, 52, 55],
+        [45, 48, 52],
+        [53, 57, 60],
+        [55, 59, 62],
+      ],
     },
   },
   "5-cadences": {
@@ -93,7 +109,13 @@ export const REPERTOIRE: Record<string, RepertoireMoment> = {
     example: {
       label: "Homeward Loop · now let V arrive on I",
       mode: "progression",
-      notes: [[48, 52, 55], [45, 48, 52], [53, 57, 60], [55, 59, 62], [48, 52, 55]],
+      notes: [
+        [48, 52, 55],
+        [45, 48, 52],
+        [53, 57, 60],
+        [55, 59, 62],
+        [48, 52, 55],
+      ],
     },
   },
   "7-pivot": {
@@ -102,7 +124,12 @@ export const REPERTOIRE: Record<string, RepertoireMoment> = {
     example: {
       label: "Homeward Loop · turn toward G",
       mode: "progression",
-      notes: [[48, 52, 55], [45, 48, 52], [50, 54, 57, 60], [55, 59, 62]],
+      notes: [
+        [48, 52, 55],
+        [45, 48, 52],
+        [50, 54, 57, 60],
+        [55, 59, 62],
+      ],
     },
   },
   "8-sevenths": {
@@ -138,8 +165,15 @@ export const REPERTOIRE: Record<string, RepertoireMoment> = {
     note: "Borrow one note from C minor: F becomes Fm. The loop stays recognizable while Ab changes the colour of the trip home.",
     example: {
       label: "Homeward Loop · borrowed iv",
+      spellings: { 56: "Ab3" },
       mode: "progression",
-      notes: [[48, 52, 55], [45, 48, 52], [53, 56, 60], [55, 59, 62], [48, 52, 55]],
+      notes: [
+        [48, 52, 55],
+        [45, 48, 52],
+        [53, 56, 60],
+        [55, 59, 62],
+        [48, 52, 55],
+      ],
     },
   },
 
@@ -149,7 +183,11 @@ export const REPERTOIRE: Record<string, RepertoireMoment> = {
     example: {
       label: "Crossing Lines · contrary motion",
       mode: "progression",
-      notes: [[48, 72], [50, 71], [52, 67]],
+      notes: [
+        [48, 72],
+        [50, 71],
+        [52, 67],
+      ],
     },
   },
   "9-line": {
@@ -167,7 +205,10 @@ export const REPERTOIRE: Record<string, RepertoireMoment> = {
     example: {
       label: "Crossing Lines · contrary-motion close",
       mode: "progression",
-      notes: [[62, 71], [60, 72]],
+      notes: [
+        [62, 71],
+        [60, 72],
+      ],
     },
   },
 };

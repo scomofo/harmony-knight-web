@@ -5,6 +5,8 @@ import {
   CHAPTER_CREATIONS,
   CREATION_CHORDS,
   creationPlan,
+  carryForward,
+  matchesPiece,
   freshCreation,
   hasCreationSound,
   type CreationDraft,
@@ -13,7 +15,8 @@ import { noteName } from "@/lib/game/music";
 import { useGameStore } from "@/lib/game/store";
 import { cn } from "@/lib/utils";
 import { GameShell } from "./shell";
-import { PlaybackOptions, useTeachingPlayer } from "./teaching-player";
+import { PlaybackOptions } from "./teaching-player";
+import { useTeachingPlayer } from "./use-teaching-player";
 
 export function CreationScreen({ chapter }: { chapter: number }) {
   const template = CHAPTER_CREATIONS[chapter];
@@ -31,6 +34,7 @@ function Composer({ chapter }: { chapter: number }) {
   const pieces = useGameStore((s) => s.creations);
   const draft = savedDraft ?? freshCreation(chapter);
   const update = useGameStore((s) => s.editCreation);
+  const saveVariation = useGameStore((s) => s.saveVariation);
   const save = useGameStore((s) => s.saveCreation);
   const load = useGameStore((s) => s.loadCreation);
   const newPiece = useGameStore((s) => s.newCreation);
@@ -38,7 +42,28 @@ function Composer({ chapter }: { chapter: number }) {
   const [part, setPart] = useState<"together" | "upper" | "bass">("together");
   const [message, setMessage] = useState("");
   const [playingDraft, setPlayingDraft] = useState(false);
-  const activePosition = playingDraft ? player.state?.index : undefined;
+  const playingIndex = playingDraft ? player.state?.index : undefined;
+  const activePosition = playingIndex === undefined ? undefined : playingIndex % template.steps;
+  const sourcePieces = pieces.filter((piece) => carryForward(piece, chapter, draft)).reverse();
+  const [selected, setSelected] = useState("");
+  const source = sourcePieces.find((piece) => piece.id === selected) ?? sourcePieces[0];
+  const example = freshCreation(chapter);
+  const compare = (item: CreationDraft, label: string) => {
+    setPlayingDraft(false);
+    player.play(creationPlan(chapter, { ...item, tempo: draft.tempo }), label);
+  };
+  const replace = (item: CreationDraft) => {
+    const previous = pieces.find((piece) => piece.id === draft.savedId) ?? example;
+    const unchanged = matchesPiece(previous, draft);
+    if (!unchanged && !saveVariation(chapter, draft)) {
+      setMessage(
+        "Your draft is still here. Add sound or make room in your collection before changing pieces.",
+      );
+      return;
+    }
+    edit(item);
+    setMessage(unchanged ? "New draft ready." : "Previous draft saved as a separate piece.");
+  };
   useEffect(() => {
     if (!savedDraft) update(chapter, freshCreation(chapter));
   }, [chapter, savedDraft, update]);
@@ -57,10 +82,94 @@ function Composer({ chapter }: { chapter: number }) {
           <h2 className="font-[var(--font-display)] text-3xl">{template.title}</h2>
           <p className="leading-relaxed text-[var(--color-muted)]">{template.prompt}</p>
           <p className="text-sm">
-            There is no single right answer. Your draft saves as you edit; save a named piece to
-            keep it in your collection.
+            Your draft saves as you edit. Save a named piece to keep it in your collection.
           </p>
         </header>
+        <section
+          aria-label="Starting points"
+          className="space-y-3 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-ink-2)] p-4"
+        >
+          <h3 className="font-medium">Compare and change</h3>
+          <p className="text-sm text-[var(--color-muted)]">
+            Starting from another version keeps your current edits as a separate piece.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              disabled={player.muted}
+              onClick={() => compare(example, "Chapter example")}
+            >
+              Hear example
+            </Button>
+            <Button variant="outline" onClick={() => replace(example)}>
+              Start from example
+            </Button>
+          </div>
+          {source ? (
+            <>
+              <label className="block text-sm">
+                Bring an earlier piece forward
+                <select
+                  className="mt-2 block min-h-11 w-full min-w-0 rounded border border-[var(--color-border-strong)] bg-[var(--color-ink)] px-2"
+                  value={source.id}
+                  onChange={(e) => setSelected(e.target.value)}
+                >
+                  {sourcePieces.map((piece) => (
+                    <option key={piece.id} value={piece.id}>
+                      {piece.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  disabled={player.muted}
+                  variant="outline"
+                  onClick={() => {
+                    setPlayingDraft(false);
+                    player.play(creationPlan(source.chapter, source), source.title);
+                  }}
+                >
+                  Hear original
+                </Button>
+                <Button onClick={() => replace(carryForward(source, chapter, draft)!)}>
+                  Use my{" "}
+                  {source.chapter === 2
+                    ? "groove"
+                    : source.chapter === 4
+                      ? "chords"
+                      : source.chapter === 6
+                        ? "upper line"
+                        : "melody"}
+                </Button>
+              </div>
+            </>
+          ) : null}
+          {chapter === 5 ? (
+            <div className="flex flex-wrap gap-2">
+              {["C", "Am"].map((end) => (
+                <Button
+                  key={end}
+                  variant="secondary"
+                  onClick={() => {
+                    const changed = { ...draft, chords: [...draft.chords.slice(0, 6), "G", end] };
+                    edit(changed);
+                    if (!player.muted) compare(changed, "G to " + end);
+                  }}
+                >
+                  End on G–{end}
+                </Button>
+              ))}
+            </div>
+          ) : null}
+          {chapter === 8 ? (
+            <p className="text-sm">
+              {draft.chords.length === 1
+                ? "This earlier piece has one bar. Start from the example for four bars."
+                : "Each chord lasts one bar. Your groove repeats beneath it."}
+            </p>
+          ) : null}
+        </section>
         <label className="block text-sm">
           Name your piece
           <input
@@ -163,7 +272,13 @@ function Composer({ chapter }: { chapter: number }) {
           {draft.chords.map((chord, i) => (
             <label
               key={`chord-${i}`}
-              className="rounded border border-[var(--color-border)] p-3 text-sm"
+              aria-current={
+                playingIndex !== undefined &&
+                (chapter === 8 ? Math.floor(playingIndex / 8) : playingIndex) === i
+                  ? "step"
+                  : undefined
+              }
+              className="rounded border border-[var(--color-border)] p-3 text-sm aria-[current=step]:ring-2 aria-[current=step]:ring-[var(--color-harmony)]"
             >
               {draft.chords.length === 1 ? "Chord colour" : `Chord ${i + 1}`}
               <select
@@ -243,6 +358,21 @@ function Composer({ chapter }: { chapter: number }) {
           >
             Save piece
           </Button>
+          {draft.savedId ? (
+            <Button
+              variant="outline"
+              onClick={() => {
+                player.stop();
+                const copy = { ...draft, title: draft.title.slice(0, 66) + " · variation" };
+                if (saveVariation(chapter, copy)) {
+                  update(chapter, useGameStore.getState().creations.at(-1)!);
+                  setMessage("Variation saved. Your original is unchanged.");
+                } else setMessage("Add a sound and check your collection has room.");
+              }}
+            >
+              Save as variation
+            </Button>
+          ) : null}
           <Button
             variant="ghost"
             onClick={() => {
@@ -261,7 +391,10 @@ function Composer({ chapter }: { chapter: number }) {
           <p className="text-sm">Sound is muted in Settings. You can keep composing and saving.</p>
         ) : null}
         {message ? <p role="status">{message}</p> : null}
-        <section className="space-y-3 border-t border-[var(--color-border)] pt-5">
+        <section
+          id="collection"
+          className="scroll-mt-24 space-y-3 border-t border-[var(--color-border)] pt-5"
+        >
           <h3 className="text-xl">Your saved music</h3>
           {pieces.length ? (
             <ul className="space-y-3">

@@ -13,10 +13,16 @@ export function OnboardingScreen() {
   const navigate = useNavigate();
   const [audioError, setAudioError] = useState(false);
   const finish = (firstLesson: boolean) => {
-    complete();
-    if (firstLesson)
-      void navigate({ to: "/lesson/$level", params: { level: "0" }, search: { unit: "0-pitch" } });
-    else void navigate({ to: "/" });
+    if (!firstLesson) {
+      complete();
+      return;
+    }
+    // Keep Home out of the tab order while the first lesson route is loading.
+    void navigate({
+      to: "/lesson/$level",
+      params: { level: "0" },
+      search: { unit: "0-pitch" },
+    }).then(complete);
   };
   return (
     <div
@@ -75,8 +81,8 @@ export function OnboardingScreen() {
           ) : null}
         </section>
         <p className="text-base leading-relaxed text-[var(--color-muted)]">
-          One idea, one practical task, two recall questions. No lesson timer. Come back whenever
-          you’re ready.
+          Compare three pairs of sounds, answer two quick questions and try your own ending. You can
+          take your time or practise silently.
         </p>
         <div className="space-y-3">
           <Button size="xl" className="w-full" onClick={() => finish(true)}>

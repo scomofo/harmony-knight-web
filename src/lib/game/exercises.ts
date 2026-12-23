@@ -8,7 +8,9 @@ import {
   NATURAL_MINOR_SCALE,
   ROMAN_NUMERALS,
   TONIC_MIDI,
+  cadenceVoicing,
   closelyRelatedKeys,
+  majorScaleNames,
   diatonicTriad,
   noteName,
   pick,
@@ -17,7 +19,8 @@ import {
   type RomanNumeral,
 } from "./music.ts";
 
-export type ExercisePlayback = "single" | "sequence" | "chord" | "progression" | "rhythm" | "silent";
+export type ExercisePlayback =
+  "single" | "sequence" | "chord" | "progression" | "rhythm" | "silent";
 
 export type Exercise = {
   type: string;
@@ -58,14 +61,15 @@ export function pitchHighLow(rng: () => number = Math.random): Exercise {
 
 export function dynamicsLoudSoft(rng: () => number = Math.random): Exercise {
   const loud = rng() < 0.5;
+  const pitch = 60 + Math.floor(rng() * 12);
   return {
     type: "dynamics",
-    prompt: "Is this tone loud or soft?",
-    notes: [60 + Math.floor(rng() * 12)],
-    correctAnswer: loud ? "Loud (forte)" : "Soft (piano)",
-    options: ["Loud (forte)", "Soft (piano)"],
-    playback: "single",
-    metadata: { volume: loud ? 1 : 0.2 },
+    prompt: "Does the second tone sound louder or softer?",
+    notes: [pitch, pitch],
+    correctAnswer: loud ? "Louder" : "Softer",
+    options: ["Louder", "Softer"],
+    playback: "sequence",
+    metadata: { volumes: loud ? [0.2, 0.8] : [0.8, 0.2] },
     explain: loud
       ? "Composers write f — forte — for loud. Same pitch, more energy."
       : "Composers write p — piano — for soft. Same pitch, less energy.",
@@ -105,12 +109,12 @@ export function sensoryExercise(rng: () => number = Math.random): Exercise {
 
 const INTERVAL_EXPLAIN: Record<number, string> = {
   1: "A minor 2nd is the closest step — one semitone. Think of the Jaws theme.",
-  2: "A major 2nd is a whole step. Happy Birthday opens with one.",
+  2: "A major 2nd is a whole step. Happy Birthday rises by one after its repeated opening note.",
   3: "A minor 3rd — three semitones. Greensleeves opens with one.",
   4: "A major 3rd — four semitones. The first two notes of a major chord.",
   5: "A perfect 4th — five semitones. Here Comes the Bride.",
   6: "A tritone — six semitones, exactly half an octave. The Simpsons theme.",
-  7: "A perfect 5th — seven semitones. Twinkle Twinkle, or the Star Wars theme.",
+  7: "A perfect 5th — seven semitones. Twinkle Twinkle leaps up a fifth after the repeated opening note.",
   8: "A minor 6th — eight semitones. The Entertainer's opening leap.",
   9: "A major 6th — nine semitones. My Bonnie Lies Over the Ocean.",
   10: "A minor 7th — ten semitones. Somewhere from West Side Story.",
@@ -152,7 +156,10 @@ export function intervalExercise(
           : "What interval is this?",
     notes,
     correctAnswer: correct.name,
-    options: shuffle(options.map((o) => o.name), rng),
+    options: shuffle(
+      options.map((o) => o.name),
+      rng,
+    ),
     hint: "Listen, then name the distance.",
     playback: direction === "harmonic" ? "chord" : "sequence",
     explain: INTERVAL_EXPLAIN[correct.semitones],
@@ -203,7 +210,7 @@ export function triadExercise(grade = 4, rng: () => number = Math.random): Exerc
     prompt: "What quality is this triad?",
     notes: [root, root + third, root + fifth],
     correctAnswer: correct,
-    options: shuffle(["Major", "Minor", "Augmented", "Diminished"], rng),
+    options: shuffle(qualities, rng),
     playback: "chord",
     explain: `${TRIAD_EXPLAIN[correct]} Root: ${noteName(root)}.`,
   };
@@ -257,7 +264,10 @@ export function rhythmExercise(grade = 2, rng: () => number = Math.random): Exer
     prompt: `Which rhythm did you hear? (${correct.meter})`,
     notes: [60],
     correctAnswer: correct.name,
-    options: shuffle(options.map((o) => o.name), rng),
+    options: shuffle(
+      options.map((o) => o.name),
+      rng,
+    ),
     playback: "rhythm",
     metadata: { beats: correct.beats, meter: correct.meter },
     explain: `${correct.name}: ${correct.beats.join(" + ")} = ${total} beats in ${correct.meter}. ${correct.body}`,
@@ -283,7 +293,10 @@ export function keySignatureExercise(
     prompt: showStaff ? "Which major key is this signature?" : `Which major key has ${accWord}?`,
     notes: [],
     correctAnswer: correct.name,
-    options: shuffle(options.map((o) => o.name), rng),
+    options: shuffle(
+      options.map((o) => o.name),
+      rng,
+    ),
     playback: "silent",
     metadata: { tonic: correct.tonic, showStaff },
     explain:
@@ -292,17 +305,26 @@ export function keySignatureExercise(
         : correct.kind === "sharp"
           ? `${correct.name}: ${accWord}. The last sharp is one semitone below the tonic. Relative minor: ${correct.relative}.`
           : correct.accidentals === 1
-            ? `${correct.name}: ${accWord}. One flat is the exception: the single flat itself names the key — one flat is always F major. Relative minor: ${correct.relative}.`
+            ? `${correct.name}: ${accWord}. The flat is B♭. This signature belongs to F major and D minor.`
             : `${correct.name}: ${accWord}. The second-to-last flat names the key. Relative minor: ${correct.relative}.`,
   };
 }
 
-export function scaleExercise(grade = 3, rng: () => number = Math.random): Exercise {
+export type ScaleMiss = { tonic: string; degree: number };
+
+export function scaleExercise(
+  grade = 3,
+  rng: () => number = Math.random,
+  retry?: ScaleMiss,
+): Exercise {
   const majors = KEYS.filter((k) => k.isMajor && k.accidentals <= (grade <= 3 ? 2 : 4));
-  const useMinor = grade >= 5 && rng() < 0.4;
-  const correctKey = pick(majors, rng);
+  const useMinor = !retry && grade >= 5 && rng() < 0.4;
+  const correctKey = pick(
+    majors.filter((k) => k.tonic !== retry?.tonic),
+    rng,
+  );
   const tonic = TONIC_MIDI[correctKey.tonic] ?? 60;
-  const options = ensureOption(shuffle(majors, rng).slice(0, 4), correctKey);
+
   if (useMinor) {
     // Natural minor built on the relative minor of the chosen key.
     const relTonic = tonic - 3;
@@ -316,7 +338,7 @@ export function scaleExercise(grade = 3, rng: () => number = Math.random): Exerc
       explain: `${correctKey.relative}, natural minor: the third step is lowered, so the scale sounds darker. Pattern: W H W W H W W.`,
     };
   }
-  if (grade >= 5 && rng() < 0.4) {
+  if (!retry && grade >= 5 && rng() < 0.4) {
     return {
       type: "scale",
       prompt: "Major or natural minor?",
@@ -327,14 +349,24 @@ export function scaleExercise(grade = 3, rng: () => number = Math.random): Exerc
       explain: `${correctKey.name}, major: the bright third. Pattern: W W H W W W H.`,
     };
   }
+  const degrees = majorScaleNames(correctKey.tonic);
+  // Ask about an inner step, with the same letter in each spelling.
+  const degree = retry?.degree ?? 1 + Math.floor(rng() * 6);
+  const correct = degrees[degree]!;
+  const letter = correct[0]!;
+  const pattern = degrees.map((name, i) => (i === degree ? "?" : name)).join(" · ");
   return {
     type: "scale",
-    prompt: `The starting note is ${correctKey.tonic}. Which major scale is this?`,
+    prompt: `Which note completes ${correctKey.tonic} major? ${pattern}`,
     notes: MAJOR_SCALE.map((s) => tonic + s),
-    correctAnswer: correctKey.name,
-    options: shuffle(options.map((o) => o.name), rng),
+    correctAnswer: correct,
+    options: shuffle([letter + "b", letter, letter + "#"], rng),
     playback: "sequence",
-    explain: `${correctKey.name} starts on ${noteName(tonic)}. Every major scale uses the same pattern — whole, whole, half, whole, whole, whole, half.`,
+    metadata: { tonic: correctKey.tonic, degree, written: true },
+    hint: retry
+      ? `You practised degree ${degree + 1} in ${retry.tonic} major. Try the same step in a new key.`
+      : undefined,
+    explain: `Degree ${degree + 1} is ${correct}. ${degrees.join(" · ")} follows whole, whole, half, whole, whole, whole, half.`,
   };
 }
 
@@ -401,17 +433,24 @@ export function romanNumeralExercise(grade = 5, rng: () => number = Math.random)
 
 export function cadenceExercise(rng: () => number = Math.random): Exercise {
   const correct = pick(CADENCES, rng);
-  const tonic = 60;
-  const chords = correct.degrees.map((d) => voiceNear(diatonicTriad(tonic, d), 65));
+  const chords = correct.degrees.map(cadenceVoicing);
   return {
     type: "cadence",
     prompt: "Which cadence closes this phrase?",
     notes: chords.flat(),
     correctAnswer: correct.name,
-    options: shuffle(CADENCES.map((c) => c.name), rng),
+    options: shuffle(
+      CADENCES.map((c) => c.name),
+      rng,
+    ),
     playback: "progression",
-    metadata: { chords: [voiceNear(diatonicTriad(tonic, 0), 65), ...chords] },
-    explain: `${correct.name}. ${correct.feel}`,
+    metadata: { chords: [cadenceVoicing(0), ...chords] },
+    explain:
+      correct.name === "Perfect (V–I)"
+        ? "Perfect authentic cadence. Both chords are in root position, the bass moves from G to C and the top voice resolves B to C."
+        : correct.name === "Deceptive (V–vi)"
+          ? "Deceptive cadence. The bass rises from G to A while the top voice resolves B to C."
+          : `${correct.name}. ${correct.feel}`,
   };
 }
 

@@ -200,13 +200,29 @@ export function StaffDiagram({ visual, width = 360 }: { visual: StaffVisual; wid
                       {accidental}
                     </text>
                   ) : null}
-                  <foreignObject x={nx - glyph / 2} y={y - glyph / 2} width={glyph} height={glyph}>
-                    <FigureNoteGlyph
-                      shape={figureNoteShape(midi)}
-                      color={figureNoteColor(midi)}
-                      size={glyph}
+                  {visual.neutral ? (
+                    <ellipse
+                      cx={nx}
+                      cy={y}
+                      rx={glyph * 0.43}
+                      ry={glyph * 0.31}
+                      transform={`rotate(-20 ${nx} ${y})`}
+                      fill={PARCHMENT}
                     />
-                  </foreignObject>
+                  ) : (
+                    <foreignObject
+                      x={nx - glyph / 2}
+                      y={y - glyph / 2}
+                      width={glyph}
+                      height={glyph}
+                    >
+                      <FigureNoteGlyph
+                        shape={figureNoteShape(midi)}
+                        color={figureNoteColor(midi)}
+                        size={glyph}
+                      />
+                    </foreignObject>
+                  )}
                 </g>
               );
             })}

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useGameStore } from "@/lib/game/store";
+import { playProgression } from "@/lib/game/audio";
 import { BEAT_MS } from "@/lib/game/rhythm";
 import * as exercises from "@/lib/game/exercises";
 import { QuizScreen } from "./quiz-screen";
@@ -91,6 +92,20 @@ function perfectTap(label = "Tap it back") {
 }
 
 describe("rhythm session accounting", () => {
+  it("captures the first onset 50 ms early and separates naming and timing evidence", () => {
+    useGameStore.setState({ gradeLevel: 2 });
+    render(<RhythmScreen />);
+    click("Tap it back");
+    tick(4 * BEAT_MS - 50);
+    fireEvent.keyDown(window, { code: "Space" });
+    tick(5 * BEAT_MS + 100);
+    expect(screen.getByText(/1\/1 onsets landed/)).toBeTruthy();
+    expect(useGameStore.getState().gradeTopicCorrect["rhythm-tapping"]).toBe(1);
+    expect(useGameStore.getState().gradeTopicCorrect["rhythm-naming"]).toBeUndefined();
+    click(/Whole note/);
+    expect(useGameStore.getState().gradeTopicCorrect["rhythm-naming"]).toBe(1);
+  });
+
   it("awards first-run credit once and reports only points actually saved", () => {
     useGameStore.setState({ gradeLevel: 2 });
     render(<RhythmScreen />);
@@ -105,6 +120,7 @@ describe("rhythm session accounting", () => {
     expect(within(screen.getByRole("dialog")).getByText(`+${first.harmonyPoints}`)).toBeTruthy();
   });
   it("cancels count-in and scoring on End; keyboard cannot alter a completed session", () => {
+    useGameStore.setState({ gradeLevel: 2 });
     render(<RhythmScreen />);
     click("Tap it back");
     tick(4 * BEAT_MS);
@@ -114,11 +130,12 @@ describe("rhythm session accounting", () => {
     expect(useGameStore.getState().totalNotesPlayed).toBe(0);
     expect(
       within(screen.getByRole("dialog")).getByText(
-        "0 of 0 answered true. Short sessions, often — that is the path.",
+        "0 of 0 correct. You can stop here or try another round.",
       ),
     ).toBeTruthy();
   });
   it("pauses an interrupted run without a mistake and lets it start again", () => {
+    useGameStore.setState({ gradeLevel: 2 });
     render(<RhythmScreen />);
     click("Tap it back");
     tick(BEAT_MS);
@@ -150,6 +167,21 @@ it("duel corrections never become first-try accuracy or fresh grade credit", () 
   expect(within(screen.getByRole("dialog")).getByText("0%")).toBeTruthy();
   expect(useGameStore.getState().recentAtGrade).toEqual([false, false, false, false]);
   expect(useGameStore.getState().harmonyPoints).toBe(40); // phrase completion only
+  expect(screen.getByText("Completed with guidance")).toBeTruthy();
+  click("Hear both voices");
+  expect(playProgression).toHaveBeenCalledWith(
+    [
+      [60, 64],
+      [64, 67],
+      [67, 71],
+      [60, 64],
+    ],
+    0.75,
+    0.7,
+  );
+  click("Rematch without hints");
+  expect(screen.getByText(/Same phrase/)).toBeTruthy();
+  expect(screen.getByText("Show safe keys")).toBeTruthy();
 });
 
 it("Strike resumes the same run and preserves earned session points", () => {
@@ -193,7 +225,7 @@ it("ending a duel reports only attempted turns and blocks further answers", () =
   click("End phrase");
   expect(
     within(screen.getByRole("dialog")).getByText(
-      "0 of 1 answered true. Short sessions, often — that is the path.",
+      "0 of 1 correct. You can stop here or try another round.",
     ),
   ).toBeTruthy();
   const points = useGameStore.getState().harmonyPoints;

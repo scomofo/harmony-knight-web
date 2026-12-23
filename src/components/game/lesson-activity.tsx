@@ -8,8 +8,10 @@ import {
   soundPlan,
   type PlaybackPart,
 } from "@/lib/game/teaching-playback";
-import { PlaybackOptions, useTeachingPlayer } from "./teaching-player";
-import { noteName } from "@/lib/game/music";
+import { PlaybackOptions } from "./teaching-player";
+import { useTeachingPlayer } from "./use-teaching-player";
+import { taskNoteName } from "@/lib/game/activities";
+import { LessonFigure } from "./lesson-visual";
 import { useGameStore } from "@/lib/game/store";
 import { cn } from "@/lib/utils";
 import { activityHint } from "@/lib/game/activity-hints";
@@ -27,7 +29,7 @@ export function LessonActivityPanel({
       : s.activityProgress[unitId],
   );
   const update = useGameStore((s) => s.updateLearningActivity);
-  const muted = useGameStore((s) => s.settings.muted);
+
   const index = saved?.index ?? 0;
   const task = activity.tasks[index]!;
   const progress = taskProgress(task, saved?.tasks[task.id]);
@@ -36,10 +38,25 @@ export function LessonActivityPanel({
   const heading = useRef<HTMLHeadingElement>(null);
   const selected = progress.draft[0]!;
   const player = useTeachingPlayer();
+  const muted = player.muted;
+  const [heard, setHeard] = useState<string[]>([]);
+  const markPlayed = (label: string) => () =>
+    setHeard((previous) => (previous.includes(label) ? previous : [...previous, label]));
+  const required =
+    task.kind === "harmony-listening"
+      ? task.clips.map((clip) => clip.label)
+      : task.kind === "listening"
+        ? ["pair"]
+        : [];
+  const played = !muted && required.every((label) => heard.includes(label));
   const [part, setPart] = useState<PlaybackPart>("together");
   const playingNotes = player.state?.plan.steps[player.state.index]?.notes ?? [];
   const hear = (draft: number[][], label: string) =>
-    player.play(activityPlan(task, draft, part), label);
+    player.play(
+      activityPlan(task, draft, part),
+      label,
+      task.kind === "listening" ? markPlayed("pair") : undefined,
+    );
   const hasNotes = progress.draft.some((row) => row.length > 0);
   const hint = activityHint(task, progress.draft, progress.hintLevel ?? 0);
   const focused = (row: number, index?: number, midi?: number) =>
@@ -50,10 +67,11 @@ export function LessonActivityPanel({
   const solvedCount = activity.tasks.filter((t) => saved?.tasks[t.id]?.solved).length;
   const firstCorrect = activity.tasks.filter((t) => saved?.tasks[t.id]?.firstCorrect).length;
 
+  const stop = player.stop;
   useEffect(() => {
     heading.current?.focus();
-    return () => player.stop();
-  }, [index, unitId, player.stop]);
+    return stop;
+  }, [index, unitId, stop]);
 
   const edit = (draft: number[][]) => {
     player.stop();
@@ -129,7 +147,9 @@ export function LessonActivityPanel({
                 key={clip.label}
                 variant="secondary"
                 disabled={muted}
-                onClick={() => player.play(harmonyClipPlan(clip.chords), clip.label)}
+                onClick={() =>
+                  player.play(harmonyClipPlan(clip.chords), clip.label, markPlayed(clip.label))
+                }
               >
                 <Volume2 className="size-4" /> Hear {clip.label}
               </Button>
@@ -273,6 +293,19 @@ export function LessonActivityPanel({
           <legend className="mb-3 text-sm text-[var(--color-muted)]">
             Choose a note for each position, then hear and check your phrase.
           </legend>
+          {task.staffTargets ? (
+            <LessonFigure
+              visual={{
+                kind: "staff",
+                clef: "grand",
+                notes: task.staffTargets,
+                labels: task.positions.map((_, i) => String(i + 1)),
+                alt: task.positions.join(", "),
+                caption: "Read from left to right. Match each numbered position below.",
+                neutral: true,
+              }}
+            />
+          ) : null}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {task.positions.map((position, i) => (
               <div
@@ -305,12 +338,13 @@ export function LessonActivityPanel({
                 </select>
                 {task.rule !== "line" && !task.hideReference ? (
                   <p className="mt-2 text-sm text-[var(--color-muted)]">
-                    {task.rule === "exact" ? "Reference" : "Bass"}: {noteName(task.bass[i]!)}
+                    {task.rule === "exact" ? "Reference" : "Bass"}:{" "}
+                    {taskNoteName(task, task.bass[i]!)}
                   </p>
                 ) : null}
                 {task.chords ? (
                   <p className="mt-1 text-xs text-[var(--color-muted)]">
-                    {task.chords[i]!.map((n) => noteName(n)).join(" · ")}
+                    {task.chords[i]!.map((n) => taskNoteName(task, n)).join(" · ")}
                   </p>
                 ) : null}
               </div>
@@ -366,6 +400,13 @@ export function LessonActivityPanel({
         player={player}
         hideNotes={task.kind === "listening" || task.kind === "harmony-listening"}
       />
+      {required.length && !muted && !progress.assisted && !progress.solved ? (
+        <p role="status" className="text-sm text-[var(--color-muted)]">
+          {played
+            ? "Listening complete."
+            : "Play each example through before checking for independent listening credit. You can also check silently for guided practice."}
+        </p>
+      ) : null}
       {muted ? (
         <p className="text-sm text-[var(--color-muted)]">
           {task.kind === "listening" || task.kind === "harmony-listening"
@@ -392,8 +433,10 @@ export function LessonActivityPanel({
       ) : null}
       {progress.assisted ? (
         <p className="text-sm text-[var(--color-muted)]">
-          Help was used. This attempt is guided practice; a fresh review can check independent
-          recall.
+          {progress.listeningMode === "silent"
+            ? "Checked without full playback."
+            : "Help was used."}{" "}
+          This attempt is guided practice. A fresh review can check independent recall.
         </p>
       ) : null}
       {(progress.hintLevel ?? 0) > 0 ? (
@@ -439,7 +482,7 @@ export function LessonActivityPanel({
             <Button
               onClick={() => {
                 player.stop();
-                update(unitId, { type: "check" });
+                update(unitId, { type: "check", listeningMode: played ? "played" : "silent" });
               }}
               disabled={Boolean(progress.feedback)}
             >

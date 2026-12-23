@@ -1,0 +1,160 @@
+{
+  "state": {
+    "onboardingDone": true,
+    "confidence": 0.15,
+    "currentStreak": 0,
+    "bestStreak": 0,
+    "totalNotesPlayed": 0,
+    "totalCorrectNotes": 0,
+    "recentAtGrade": [],
+    "gradeTopicCorrect": {},
+    "lessonsRead": [],
+    "unitProgress": {
+      "0-pitch": {
+        "step": 4,
+        "answers": {
+          "0": "It stays the same",
+          "1": "More slowly"
+        },
+        "completedAt": "2026-08-02T12:00:00.000Z",
+        "nextReviewAt": "2026-08-06T12:00:00.001Z",
+        "intervalDays": 3,
+        "reviewCount": 1,
+        "reviewing": false,
+        "assisted": false
+      }
+    },
+    "activityProgress": {
+      "0-pitch": {
+        "index": 2,
+        "tasks": {
+          "up": {
+            "draft": [[0]],
+            "checks": 1,
+            "firstCorrect": true,
+            "assisted": false,
+            "solved": true,
+            "feedback": {
+              "correct": true,
+              "message": "The second note is higher: A4 follows C4. The volume setting stays the same."
+            }
+          },
+          "down": {
+            "draft": [[1]],
+            "checks": 1,
+            "firstCorrect": true,
+            "assisted": false,
+            "solved": true,
+            "feedback": {
+              "correct": true,
+              "message": "The second note is lower: E4 follows C5."
+            }
+          },
+          "same": {
+            "draft": [[2]],
+            "checks": 1,
+            "firstCorrect": true,
+            "assisted": false,
+            "solved": true,
+            "feedback": {
+              "correct": true,
+              "message": "Both sounds are G4. There are two attacks, but the pitch stays the same."
+            }
+          }
+        }
+      }
+    },
+    "practicalReviews": {
+      "0-pitch": {
+        "round": 0,
+        "progress": {
+          "index": 0,
+          "tasks": {
+            "review-0": {
+              "draft": [[0]],
+              "checks": 1,
+              "firstCorrect": true,
+              "assisted": false,
+              "solved": true,
+              "feedback": {
+                "correct": true,
+                "message": "The second sound is higher. First: D4; second: B4."
+              }
+            }
+          }
+        },
+        "completedAt": "2026-08-03T12:00:00.001Z"
+      }
+    },
+    "conceptPractice": {
+      "0-pitch": {
+        "attempts": 4,
+        "independent": 4,
+        "recent": [true, true, true, true],
+        "lastPractisedAt": "2026-08-03T12:00:00.001Z"
+      }
+    },
+    "creationDrafts": {},
+    "creations": [],
+    "activeUnitId": "0-pitch",
+    "learningDays": ["2026-08-02", "2026-08-03"],
+    "lastActiveAt": "2026-08-03T12:00:00.001Z",
+    "inBrokenBladeRecovery": false,
+    "gradeLevel": 0,
+    "duelWins": 0,
+    "duelIntroSeen": false,
+    "harmonyPoints": 25,
+    "weakNotesMidi": [],
+    "questsDay": "2026-08-02",
+    "quests": [
+      {
+        "id": "daily-study-8",
+        "title": "Study: 8 answers in Listening",
+        "mode": "study",
+        "targetCount": 8,
+        "progressCount": 0,
+        "rewardHarmonyPoints": 25,
+        "claimed": false
+      },
+      {
+        "id": "daily-read-5",
+        "title": "Read 5 notes",
+        "mode": "practice",
+        "targetCount": 5,
+        "progressCount": 0,
+        "rewardHarmonyPoints": 20,
+        "claimed": false
+      },
+      {
+        "id": "daily-hit-6",
+        "title": "Strike 6 notes",
+        "mode": "realtime",
+        "targetCount": 6,
+        "progressCount": 0,
+        "rewardHarmonyPoints": 20,
+        "claimed": false
+      },
+      {
+        "id": "daily-duel-1",
+        "title": "Blend 3 tones in a duel",
+        "mode": "duel",
+        "targetCount": 3,
+        "progressCount": 0,
+        "rewardHarmonyPoints": 25,
+        "claimed": false
+      }
+    ],
+    "mastery": {},
+    "srItems": {},
+    "heatmap": {},
+    "settings": {
+      "focusMode": true,
+      "highContrast": false,
+      "reducedMotion": false,
+      "sessionMinutes": 3,
+      "masterVolume": 0.8,
+      "muted": false
+    }
+  },
+  "version": 0
+}

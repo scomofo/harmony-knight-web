@@ -1,10 +1,13 @@
+import { LanternComposer } from "./my-music";
+import { studyForLesson } from "@/lib/game/mixed-session";
 import { SharedPhrase } from "@/components/shared-phrase";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, BookOpen, Check, Home, RotateCcw, Volume2, Square } from "lucide-react";
 import { playSuccess, stopTones } from "@/lib/game/audio";
 import { examplePlan } from "@/lib/game/teaching-playback";
-import { PlaybackOptions, useTeachingPlayer } from "./teaching-player";
+import { PlaybackOptions } from "./teaching-player";
+import { useTeachingPlayer } from "./use-teaching-player";
 import { levelFor } from "@/lib/game/curriculum";
 import { unitById, unitsForLevel, type CourseUnit } from "@/lib/game/course";
 import { freshUnitProgress, nextUnit, servedChecks } from "@/lib/game/learning";
@@ -45,10 +48,15 @@ function FocusedLesson({ unit }: { unit: CourseUnit }) {
   const learningActivityProgress = useGameStore((s) => s.activityProgress[unit.id]);
   const review = useGameStore((s) => s.practicalReviews[unit.id]);
   const p = saved ?? freshUnitProgress();
-  const reviewEpisode = p.reviewing || (p.step === 4 && p.completedReviewRound !== undefined);
+  const reviewEpisode =
+    p.reviewing ||
+    p.legacyReviewUncertain ||
+    (p.step === 4 && p.completedReviewRound !== undefined);
   const practicalProgress = reviewEpisode && review ? review.progress : learningActivityProgress;
   const activity =
-    reviewEpisode && review ? reviewActivity(unit.id, review.round) : activityForUnit(unit.id);
+    reviewEpisode && review
+      ? reviewActivity(unit.id, review.round, review.version ?? 1)
+      : activityForUnit(unit.id);
   const open = useGameStore((s) => s.openUnit);
   const answer = useGameStore((s) => s.answerLearningUnit);
   const advance = useGameStore((s) => s.advanceLearningUnit);
@@ -182,7 +190,8 @@ function FocusedLesson({ unit }: { unit: CourseUnit }) {
 
           {p.step === 0 ? (
             <section className="rounded-[var(--radius-xl)] border border-[var(--color-border)] bg-[var(--color-ink-2)] p-5 sm:p-6">
-              <p className="text-base leading-8">{unit.body}</p>
+              {unit.example ? <ExampleAudio example={unit.example} /> : null}
+              <p className="mt-4 text-base leading-8">{unit.body}</p>
               {unit.reference ? (
                 <details className="mt-4 text-sm">
                   <summary className="min-h-11 cursor-pointer">
@@ -211,7 +220,6 @@ function FocusedLesson({ unit }: { unit: CourseUnit }) {
                 </aside>
               ) : null}
               {unit.visual ? <LessonFigure visual={unit.visual} /> : null}
-              {unit.example ? <ExampleAudio example={unit.example} /> : null}
               <Button className="mt-6 w-full sm:w-auto" onClick={() => advance(unit.id)}>
                 Try this idea <ArrowRight className="size-4" />
               </Button>
@@ -221,7 +229,11 @@ function FocusedLesson({ unit }: { unit: CourseUnit }) {
           {p.step === 1 ? (
             <section className="rounded-[var(--radius-xl)] border border-[var(--color-border)] bg-[var(--color-ink-2)] p-5 sm:p-6">
               {activity ? (
-                <LessonActivityPanel unitId={unit.id} activity={activity} />
+                <LessonActivityPanel
+                  key={practicalProgress?.index ?? 0}
+                  unitId={unit.id}
+                  activity={activity}
+                />
               ) : (
                 <>
                   <p className="text-base leading-8">{unit.tryIt}</p>
@@ -302,29 +314,46 @@ function FocusedLesson({ unit }: { unit: CourseUnit }) {
                 <Check className="size-5" />
                 <span>Lesson completed · {unit.title}</span>
               </div>
-              <p className="mt-4 text-base leading-relaxed">
-                {p.assisted
-                  ? "This session included support or corrections. Use the next review to try the idea independently."
-                  : correct === checks.length
-                    ? "Both ideas recalled correctly."
-                    : `${correct} of ${checks.length} recalled before the explanation. You worked through the corrections; that counts as learning.`}
-              </p>
-              <dl className="mt-5 grid gap-3 sm:grid-cols-2">
-                {activity ? (
-                  <div className="rounded-[var(--radius-md)] bg-[var(--color-ink-3)] p-4">
-                    <dt className="text-sm text-[var(--color-muted)]">Applied practice</dt>
-                    <dd className="mt-1 font-medium">
-                      {practicalCorrect} of {activity.tasks.length} first checks without help
-                    </dd>
-                  </div>
-                ) : null}
-                <div className="rounded-[var(--radius-md)] bg-[var(--color-ink-3)] p-4">
-                  <dt className="text-sm text-[var(--color-muted)]">Written recall</dt>
-                  <dd className="mt-1 font-medium">
-                    {correct} of {checks.length} before explanations
-                  </dd>
-                </div>
-              </dl>
+              {p.legacyReviewUncertain ? (
+                <p className="mt-4">
+                  Earlier review saved. The original questions are unavailable, so there is no score
+                  for this review.
+                </p>
+              ) : (
+                <>
+                  <p className="mt-4 text-base leading-relaxed">
+                    {p.assisted
+                      ? "This session included support or corrections. Use the next review to try the idea independently."
+                      : correct === checks.length
+                        ? "Both ideas recalled correctly."
+                        : `${correct} of ${checks.length} recalled before the explanation. You worked through the corrections; that counts as learning.`}
+                  </p>
+                  <dl className="mt-5 grid gap-3 sm:grid-cols-2">
+                    {activity ? (
+                      <div className="rounded-[var(--radius-md)] bg-[var(--color-ink-3)] p-4">
+                        <dt className="text-sm text-[var(--color-muted)]">Applied practice</dt>
+                        <dd className="mt-1 font-medium">
+                          {practicalCorrect} of {activity.tasks.length} first checks without help
+                        </dd>
+                      </div>
+                    ) : null}
+                    <div className="rounded-[var(--radius-md)] bg-[var(--color-ink-3)] p-4">
+                      <dt className="text-sm text-[var(--color-muted)]">Written recall</dt>
+                      <dd className="mt-1 font-medium">
+                        {correct} of {checks.length} before explanations
+                      </dd>
+                    </div>
+                  </dl>
+                  {Object.values(practicalProgress?.tasks ?? {}).some(
+                    (t) => t.listeningMode === "silent",
+                  ) ? (
+                    <p className="mt-2 text-sm">
+                      Silent checks count as guided practice. Try a fresh example with sound to
+                      check listening.
+                    </p>
+                  ) : null}
+                </>
+              )}
               {correct < checks.length ? (
                 <details className="mt-4 rounded-[var(--radius-md)] border border-[var(--color-border)] p-4">
                   <summary className="cursor-pointer text-sm">Ideas to revisit</summary>
@@ -344,10 +373,18 @@ function FocusedLesson({ unit }: { unit: CourseUnit }) {
               ) : null}
               <p className="mt-3 text-base leading-relaxed text-[var(--color-muted)]">
                 {p.nextReviewAt
-                  ? `A short recall will be ready ${new Date(p.nextReviewAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}.`
+                  ? `A short recall will be ready ${new Date(p.nextReviewAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}.`
                   : "You can revisit this lesson whenever you like."}{" "}
-                Your learning stays with you between visits.
+                Saved on this device.
               </p>
+              {unit.id === "0-pitch" || unit.id === "1-staff" ? <LanternComposer /> : null}
+              <p className="mt-4 font-medium text-[var(--color-harmony)]">Take it into music</p>
+              <p className="mt-2 leading-relaxed">{unit.tryIt}</p>
+              {studyForLesson(unit.id) ? (
+                <Button asChild variant="outline" className="mt-4 mr-2">
+                  <Link to={studyForLesson(unit.id)!}>Practise this skill</Link>
+                </Button>
+              ) : null}
               {units.every((u) => allProgress[u.id]?.completedAt) ? (
                 <Button
                   asChild
@@ -420,10 +457,10 @@ function FocusedLesson({ unit }: { unit: CourseUnit }) {
             <p className="mt-2 text-sm leading-relaxed text-[var(--color-muted)]">{unit.goal}</p>
           </div>
           <div className="border-t border-[var(--color-border)] pt-4">
-            <p className="text-sm font-medium">{done ? "Take it into music" : "Your next move"}</p>
+            <p className="text-sm font-medium">{done ? "Next time" : "Your next move"}</p>
             <p className="mt-2 text-sm leading-relaxed text-[var(--color-muted)]">
               {done
-                ? unit.tryIt
+                ? "Return for a fresh example. Try it from memory before opening a clue."
                 : p.step === 0
                   ? "Explore the explanation and example, then choose Try this idea. You control the pace and sound."
                   : p.step === 1
@@ -519,6 +556,17 @@ function ExampleAudio({ example }: { example: LessonExample }) {
         )}
         {player.state ? "Stop example" : example.label}
       </Button>
+      {example.comparison ? (
+        <Button
+          className="ml-1 h-auto min-h-11 whitespace-normal py-3 text-left"
+          variant="outline"
+          disabled={player.muted}
+          onClick={() => player.play(examplePlan(example.comparison!), example.comparison!.label)}
+        >
+          <Volume2 className="size-4 shrink-0" />
+          {example.comparison.label}
+        </Button>
+      ) : null}
       {example.mode === "sequence" && example.sequence?.noteLabels ? (
         <div className="flex flex-wrap gap-3" role="group" aria-label="Hear each note separately">
           {example.sequence.noteLabels.map((label, index) => (

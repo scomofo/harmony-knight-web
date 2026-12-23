@@ -11,6 +11,7 @@ function IntervalRoute() {
   const grade = useGameStore((s) => s.gradeLevel);
   return (
     <QuizScreen
+      studyRoute="/interval"
       title="Intervals"
       topicId="intervals"
       make={(rng) => intervalExerciseForGrade(grade, rng)}

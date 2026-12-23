@@ -14,6 +14,7 @@ import {
 } from "./exercises.ts";
 import {
   MIN_MIXED_STUDIES,
+  courseStudies,
   createMixedSession,
   mixedStudiesFor,
   type MixedSession,
@@ -93,7 +94,10 @@ it("the mixed pool is exactly the unlocked, generator-backed studies", () => {
         unlocked.some((u) => u.to === study.route),
         `grade ${grade}: ${study.route} is unlocked`,
       );
-      assert.ok(study.level <= grade, `grade ${grade}: ${study.route} level ${study.level} <= grade`);
+      assert.ok(
+        study.level <= grade,
+        `grade ${grade}: ${study.route} level ${study.level} <= grade`,
+      );
     }
   }
   assert.deepEqual(
@@ -289,12 +293,12 @@ it("PoolsAreGiven: weights reweight the pool the gate produced — nothing more"
     { grade: 2, weights: { triads: 2 } },
     { day: DAY, sessionIndex: 0 },
   )!;
-  assert.deepEqual(
-    [...studyCounts(low, 40).keys()].sort(),
-    ["/rhythm", "/sensory"],
-  );
+  assert.deepEqual([...studyCounts(low, 40).keys()].sort(), ["/rhythm", "/sensory"]);
   // …and weights cannot open a session the gate keeps closed.
-  assert.equal(createMixedSession({ grade: 1, weights: allWeak }, { day: DAY, sessionIndex: 0 }), null);
+  assert.equal(
+    createMixedSession({ grade: 1, weights: allWeak }, { day: DAY, sessionIndex: 0 }),
+    null,
+  );
 });
 
 it("StableWithinEpisode: the boost is frozen at creation, whatever changes later", () => {
@@ -344,4 +348,29 @@ it("a weighted session stays varied and never clumps past a run of two", () => {
     assert.ok(count >= 25, `${route} dealt ${count} times in 210 (floor holds under weighting)`);
   }
   assert.ok(maxRun <= 2, `longest same-study run is ${maxRun} with a boost active`);
+});
+
+it("a completed lesson opens only its unranked study alongside the graded pool", () => {
+  const completedStudies = courseStudies({
+    "4-intervals": { completedAt: "2026-08-01T00:00:00.000Z" },
+    "4-triads": { completedAt: null },
+  });
+  const mixed = createMixedSession({ grade: 0, completedStudies }, { day: DAY })!;
+  assert.deepEqual(
+    mixed.studies.map((study) => study.route),
+    ["/sensory", "/interval"],
+  );
+  for (const { study, exercise } of draw(mixed, 8)) {
+    assert.equal(exercise.metadata?.unranked, study.route === "/interval");
+  }
+});
+
+it("a circle boost always adds the promised subtopic and never introduces a locked one", () => {
+  const weights = { modulation: 2 };
+  assert.equal(selectBoost(mixedStudiesFor({ grade: 3 }), weights), null);
+  const mixed = createMixedSession({ grade: 7, weights }, { day: DAY })!;
+  for (let i = 0; i < 30; i++) {
+    const bag = draw(mixed, mixed.studies.length + 1);
+    assert.ok(bag.some((deal) => deal.topicId === "modulation"));
+  }
 });

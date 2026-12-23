@@ -36,7 +36,7 @@ export function RealtimeScreen() {
   }, []);
 
   const onHit = useCallback(
-    (_note: ChartNote, rating: HitWindow) => {
+    (_note: ChartNote | null, rating: HitWindow) => {
       if (!active.current) return;
       onHud();
       const judged = recordRealtime(rating !== "miss");
@@ -91,7 +91,10 @@ export function RealtimeScreen() {
       <div className="flex flex-col gap-4">
         <p className="text-sm text-[var(--color-muted)] text-pretty">
           Four named lanes — C4, E4, G4, C5. The first four notes teach the lanes; then they mix.
-          Tap as they cross the steel line. Keys D F J K or 1–4.
+          {reducedMotion
+            ? "A ring previews the next lane. Tap when it fills."
+            : "Tap as they cross the steel line."}{" "}
+          Keys D F J K or 1–4. Extra taps count as misses.
         </p>
         <div className="flex items-center justify-between font-mono text-sm tabular-nums">
           <span>{hud.score}</span>

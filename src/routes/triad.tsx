@@ -11,6 +11,7 @@ function TriadRoute() {
   const grade = useGameStore((s) => s.gradeLevel);
   return (
     <QuizScreen
+      studyRoute="/triad"
       title="Triads"
       topicId="triads"
       make={(rng) => triadExercise(grade, rng)}
